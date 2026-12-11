@@ -258,6 +258,29 @@ test('rechecks payer balance after an initial successful verification', async ()
   assert.equal(token.state.balanceReads, 2);
 });
 
+test('rechecks nonce and balance after verification and before settlement', async () => {
+  for (const [field, value, expectedError] of [
+    ['used', true, 'replayed_nonce'],
+    ['balance', 0n, 'insufficient_balance'],
+  ]) {
+    let broadcasts = 0;
+    const { core, paymentPayload, requirements, token } = await fixture({
+      signingToken: {
+        transferWithAuthorization: async () => {
+          broadcasts += 1;
+          return { hash: `0x${'ef'.repeat(32)}`, wait: async () => ({ status: 1 }) };
+        },
+      },
+    });
+    await core.verify(paymentPayload, requirements);
+    token.state[field] = value;
+    await assert.rejects(core.settle(paymentPayload, requirements), { code: expectedError });
+    assert.equal(token.state.stateReads, 2);
+    assert.equal(token.state.balanceReads, 2);
+    assert.equal(broadcasts, 0);
+  }
+});
+
 test('settlement maps the authorization fields and waits for one successful confirmation', async () => {
   const transaction = `0x${'78'.repeat(32)}`;
   let args;
