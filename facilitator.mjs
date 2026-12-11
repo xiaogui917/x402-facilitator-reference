@@ -305,7 +305,10 @@ export class FacilitatorCore {
         ]),
       });
     } catch (error) {
-      if (!existing && this.reservations.get(nonceKey) === reservation) {
+      if (!existing
+        && this.reservations.get(nonceKey) === reservation
+        && !reservation.settling
+        && !reservation.pendingTransaction) {
         this.reservations.delete(nonceKey);
       }
       if (error instanceof PaymentError) throw error;

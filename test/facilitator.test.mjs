@@ -19,6 +19,16 @@ const AUTHORIZATION_TYPES = {
   ],
 };
 
+function deferred() {
+  let resolve;
+  let reject;
+  const promise = new Promise((resolvePromise, rejectPromise) => {
+    resolve = resolvePromise;
+    reject = rejectPromise;
+  });
+  return { promise, resolve, reject };
+}
+
 async function fixture({
   used = false,
   balance = 1_000_000n,
@@ -394,6 +404,123 @@ test('concurrent settlement before the broadcast hash is available cannot start 
   await waitStarted;
   finishReceipt({ status: 1 });
   assert.equal((await firstSettlement).success, true);
+  assert.equal(broadcasts, 1);
+});
+
+test('a delayed verification failure cannot release settlement ownership before the hash is available', async () => {
+  const firstSimulationStarted = deferred();
+  const firstSimulation = deferred();
+  const signingStarted = deferred();
+  const transactionResponse = deferred();
+  const transaction = `0x${'de'.repeat(32)}`;
+  let simulationCount = 0;
+  let broadcasts = 0;
+  const signingToken = {
+    transferWithAuthorization: async () => {
+      broadcasts += 1;
+      signingStarted.resolve();
+      await transactionResponse.promise;
+      return {
+        hash: transaction,
+        wait: async () => {
+          const error = new Error('wait for transaction timeout');
+          error.code = 'TIMEOUT';
+          throw error;
+        },
+      };
+    },
+  };
+  const { core, paymentPayload, requirements } = await fixture({
+    simulate: async () => {
+      simulationCount += 1;
+      if (simulationCount === 1) {
+        firstSimulationStarted.resolve();
+        return firstSimulation.promise;
+      }
+      return '0x';
+    },
+    signingToken,
+  });
+
+  const delayedVerification = core.verify(paymentPayload, requirements);
+  await firstSimulationStarted.promise;
+  const settlement = core.settle(paymentPayload, requirements);
+  await signingStarted.promise;
+
+  firstSimulation.reject(new Error('delayed verification RPC failure'));
+  await assert.rejects(delayedVerification, { code: 'simulation_failed' });
+  assert.equal(core.reservations.size, 1);
+  assert.equal([...core.reservations.values()][0].settling, true);
+  await assert.rejects(core.settle(paymentPayload, requirements), { code: 'settlement_in_progress' });
+  assert.equal(broadcasts, 1);
+
+  transactionResponse.resolve();
+  const pending = await settlement;
+  assert.equal(pending.errorReason, 'settlement_pending');
+  assert.equal(pending.transaction, transaction);
+  const retry = await core.settle(paymentPayload, requirements);
+  assert.equal(retry.errorReason, 'settlement_pending');
+  assert.equal(retry.transaction, transaction);
+  assert.equal(broadcasts, 1);
+});
+
+test('a delayed verification failure preserves and reconciles the pending broadcast hash', async () => {
+  const firstSimulationStarted = deferred();
+  const firstSimulation = deferred();
+  const transaction = `0x${'ef'.repeat(32)}`;
+  let simulationCount = 0;
+  let broadcasts = 0;
+  let receipt = null;
+  const receiptHashes = [];
+  const signingToken = {
+    transferWithAuthorization: async () => {
+      broadcasts += 1;
+      return {
+        hash: transaction,
+        wait: async () => {
+          const error = new Error('wait for transaction timeout');
+          error.code = 'TIMEOUT';
+          throw error;
+        },
+      };
+    },
+  };
+  const { core, paymentPayload, requirements } = await fixture({
+    simulate: async () => {
+      simulationCount += 1;
+      if (simulationCount === 1) {
+        firstSimulationStarted.resolve();
+        return firstSimulation.promise;
+      }
+      return '0x';
+    },
+    signingToken,
+    getReceipt: async (hash) => {
+      receiptHashes.push(hash);
+      return receipt;
+    },
+  });
+
+  const delayedVerification = core.verify(paymentPayload, requirements);
+  await firstSimulationStarted.promise;
+  const pending = await core.settle(paymentPayload, requirements);
+  assert.equal(pending.errorReason, 'settlement_pending');
+  assert.equal(pending.transaction, transaction);
+
+  firstSimulation.reject(new Error('delayed verification RPC failure'));
+  await assert.rejects(delayedVerification, { code: 'simulation_failed' });
+  const reservation = [...core.reservations.values()][0];
+  assert.equal(reservation.pendingTransaction, transaction);
+  assert.equal(core.reservations.size, 1);
+
+  const unresolved = await core.settle(paymentPayload, requirements);
+  assert.equal(unresolved.errorReason, 'settlement_pending');
+  assert.equal(unresolved.transaction, transaction);
+  receipt = { status: 1 };
+  const reconciled = await core.settle(paymentPayload, requirements);
+  assert.equal(reconciled.success, true);
+  assert.equal(reconciled.transaction, transaction);
+  assert.deepEqual(receiptHashes, [transaction, transaction]);
   assert.equal(broadcasts, 1);
 });
 
