@@ -1,10 +1,8 @@
-Base Sepolia live demo funding preflight
-Status: blocked before the signed-payment flow; no payment or settlement transaction was sent.
-Network: eip155:84532 (chain ID 84532)
-Payer: 0xDFbdEAB67E4adAeadb8C362570740ab7060C99b0
-Facilitator: 0xb460DeE479B785a081921F9A892883dB6FdE3d20
-Payer ETH (not required; signing is off-chain): 0 wei
-Facilitator ETH: 0 wei
-Payer USDC: 0 atomic units
-Required: Base Sepolia ETH for the facilitator to submit settlement and at least 1,000 atomic units of Base Sepolia USDC for the payer.
-Transaction hashes: none; no on-chain transaction was attempted.
+GET /paid -> 402 Payment Required
+PaymentRequirements: {"scheme":"exact","network":"base-sepolia","maxAmountRequired":"1000","asset":"0x036CbD53842c5426634e7929541eC2318f3dCF7e","payTo":"0xE06BB13e3c2318CF4A89EbE8714b7531DF30A10E","maxTimeoutSeconds":60,"extra":{"name":"USDC","version":"2"}}
+EIP-712 authorization signed: from=0xDFbdEAB67E4adAeadb8C362570740ab7060C99b0, to=0xE06BB13e3c2318CF4A89EbE8714b7531DF30A10E, value=1000 atomic USDC, nonce=0x259a240746b12196d30b2364a0c2a03a12eb3d858bb61c2ebd1f3b4f082e1cf8
+POST /verify -> isValid=true payer=0xDFbdEAB67E4adAeadb8C362570740ab7060C99b0 amount=1000
+POST /settle -> success=true network=eip155:84532 transaction=0x34aad17e5c19e3b3bac0d690257876b650adb53b34ec3b63a8e040d427b931ce
+GET /paid with X-PAYMENT -> 200
+Response: {"data":"paid resource","payer":"0xDFbdEAB67E4adAeadb8C362570740ab7060C99b0"}
+PAYMENT-RESPONSE: {"success":true,"transaction":"0x34aad17e5c19e3b3bac0d690257876b650adb53b34ec3b63a8e040d427b931ce","network":"eip155:84532","payer":"0xDFbdEAB67E4adAeadb8C362570740ab7060C99b0","amount":"1000"}

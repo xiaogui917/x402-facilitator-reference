@@ -35,7 +35,7 @@ The demo writes `.demo-keys.json` with mode `0600` so it can resume after faucet
 
 The Base Sepolia RPC defaults to `https://sepolia.base.org`; override it with `BASE_SEPOLIA_RPC_URL` if needed. For USDC, use the [Circle testnet faucet](https://faucet.circle.com/) and select Base Sepolia. For test ETH, Base documents the [CDP faucet](https://portal.cdp.coinbase.com/onchain-tools/faucet), [Alchemy faucet](https://www.alchemy.com/faucets/base-sepolia), [QuickNode faucet](https://faucet.quicknode.com/base/sepolia), and [other Base Sepolia funding options](https://docs.base.org/get-started/get-funds). Coinbase's programmatic faucet requires a CDP account, API key, and wallet secret, as described in its [faucet quickstart](https://docs.cdp.coinbase.com/faucets/introduction/quickstart).
 
-The checked-in `demo_transcript.txt` records this environment's funding preflight. No funds were obtained and no on-chain payment was attempted in that run. The exact deviations and run status are listed in [`spec_deviations.md`](./spec_deviations.md) and [`runs.json`](./runs.json).
+The checked-in `demo_transcript.txt` records a successful live Base Sepolia payment and settlement. The settlement transaction `0x34aad17e5c19e3b3bac0d690257876b650adb53b34ec3b63a8e040d427b931ce` was mined in block `70145067` with status `0x1`. Faucet funding details and the run status are listed in [`spec_deviations.md`](./spec_deviations.md) and [`runs.json`](./runs.json).
 
 ## Production hardening gaps
 
