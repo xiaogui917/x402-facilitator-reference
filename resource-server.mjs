@@ -52,7 +52,7 @@ async function postJson(url, body) {
   });
   const result = await response.json();
   if (!response.ok) {
-    const error = new Error(result.message ?? result.errorMessage ?? `Facilitator returned HTTP ${response.status}.`);
+    const error = new Error(result.message ?? result.errorMessage ?? result.invalidMessage ?? `Facilitator returned HTTP ${response.status}.`);
     error.status = response.status;
     error.body = result;
     throw error;
@@ -107,13 +107,15 @@ export function createResourceServer({
 
     if (request.method === 'GET' && url.pathname === '/paid') {
       let paymentPayload;
+      let verifiedPayer = '';
+      let paymentRequirements;
       try {
         paymentPayload = decodePaymentHeader(request.headers['x-payment']);
       } catch (error) {
         return sendJson(response, 400, { error: 'invalid_payment_header', message: error.message });
       }
 
-      const paymentRequirements = {
+      paymentRequirements = {
         ...basePaymentRequirements,
         resource: resourceUrl,
       };
@@ -136,6 +138,7 @@ export function createResourceServer({
             accepts: [basePaymentRequirements],
           });
         }
+        verifiedPayer = isAddress(verification.payer) ? getAddress(verification.payer) : '';
         onPaymentStep?.({ step: 'verify', result: verification });
         const settlement = await postJson(`${facilitatorUrl}/settle`, facilitatorBody);
         onPaymentStep?.({ step: 'settle', result: settlement });
@@ -146,11 +149,22 @@ export function createResourceServer({
       } catch (error) {
         const status = error.status === 400 ? 402 : 502;
         if (status === 402) {
+          const settlement = error.body?.transaction !== undefined
+            ? {
+              success: false,
+              errorReason: error.body.errorReason ?? error.body.error ?? 'settlement_failed',
+              transaction: typeof error.body.transaction === 'string' ? error.body.transaction : '',
+              network: error.body.network ?? basePaymentRequirements.network,
+              payer: isAddress(error.body.payer)
+                ? getAddress(error.body.payer)
+                : verifiedPayer,
+            }
+            : null;
           return sendJson(response, status, {
             x402Version,
-            error: error.body?.message ?? error.message,
-            accepts: [basePaymentRequirements],
-          });
+            error: error.body?.errorMessage ?? error.body?.invalidMessage ?? error.body?.message ?? error.message,
+            accepts: [paymentRequirements ?? basePaymentRequirements],
+          }, settlement ? { 'X-PAYMENT-RESPONSE': encodeHeader(settlement) } : {});
         }
         return sendJson(response, status, {
           error: error.body?.error ?? 'facilitator_error',

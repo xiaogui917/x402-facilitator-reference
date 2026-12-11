@@ -126,8 +126,12 @@ test('POST /verify rejects missing or inconsistent facilitator version envelopes
       });
       const result = await response.json();
       assert.equal(response.status, 400);
-      assert.equal(result.isValid, false);
-      assert.equal(result.invalidReason, 'unsupported_version');
+      assert.deepEqual(result, {
+        isValid: false,
+        invalidReason: 'unsupported_version',
+        invalidMessage: 'The request and payment payload must both use x402 version 1.',
+        payer: '',
+      });
     }
   });
   assert.equal(calls, 0);
@@ -143,12 +147,44 @@ test('POST /verify rejects a null outer JSON envelope as a client error', async 
     });
     const result = await response.json();
     assert.equal(response.status, 400);
-    assert.equal(result.isValid, false);
-    assert.equal(result.invalidReason, 'invalid_payment');
+    assert.deepEqual(result, {
+      isValid: false,
+      invalidReason: 'invalid_payment',
+      invalidMessage: 'Request envelope must be a JSON object.',
+      payer: '',
+    });
   });
 });
 
-test('POST /settle returns the v1 settlement error fields', async () => {
+test('POST /verify returns payer in the complete v1 failure shape when identifiable', async () => {
+  const payer = Wallet.createRandom().address;
+  const server = createFacilitatorServer({
+    verify: async () => { throw new PaymentError('invalid_signature', 'Signature is invalid.'); },
+  });
+  await withServer(server, async (baseUrl) => {
+    const response = await fetch(`${baseUrl}/verify`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        x402Version: 1,
+        paymentPayload: {
+          x402Version: 1,
+          payload: { authorization: { from: payer } },
+        },
+        paymentRequirements: {},
+      }),
+    });
+    assert.equal(response.status, 400);
+    assert.deepEqual(await response.json(), {
+      isValid: false,
+      invalidReason: 'invalid_signature',
+      invalidMessage: 'Signature is invalid.',
+      payer,
+    });
+  });
+});
+
+test('POST /settle returns the complete v1 failure shape with an empty payer when none is identifiable', async () => {
   const server = createFacilitatorServer({
     verify: async () => ({ isValid: false }),
     settle: async () => { throw new PaymentError('replayed_nonce', 'Nonce already used.'); },
@@ -165,12 +201,82 @@ test('POST /settle returns the v1 settlement error fields', async () => {
     });
     const result = await response.json();
     assert.equal(response.status, 400);
-    assert.equal(result.success, false);
-    assert.equal(result.errorReason, 'replayed_nonce');
-    assert.equal(result.errorMessage, 'Nonce already used.');
-    assert.equal(result.transaction, '');
-    assert.equal(result.network, 'base-sepolia');
-    assert.equal('error' in result, false);
+    assert.deepEqual(result, {
+      success: false,
+      errorReason: 'replayed_nonce',
+      errorMessage: 'Nonce already used.',
+      transaction: '',
+      network: 'base-sepolia',
+      payer: '',
+    });
+  });
+});
+
+test('POST /settle returns the complete v1 success shape', async () => {
+  const payer = Wallet.createRandom().address;
+  const transaction = `0x${'78'.repeat(32)}`;
+  const server = createFacilitatorServer({
+    verify: async () => ({ isValid: true, payer }),
+    settle: async () => ({
+      success: true,
+      transaction,
+      network: 'base-sepolia',
+      payer,
+      amount: '1000',
+    }),
+  });
+  await withServer(server, async (baseUrl) => {
+    const response = await fetch(`${baseUrl}/settle`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        x402Version: 1,
+        paymentPayload: {
+          x402Version: 1,
+          payload: { authorization: { from: payer } },
+        },
+        paymentRequirements: {},
+      }),
+    });
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), {
+      success: true,
+      transaction,
+      network: 'base-sepolia',
+      payer,
+      amount: '1000',
+    });
+  });
+});
+
+test('POST /settle includes the valid authorization payer on a settlement failure', async () => {
+  const payer = Wallet.createRandom().address;
+  const server = createFacilitatorServer({
+    verify: async () => ({ isValid: true, payer }),
+    settle: async () => { throw new PaymentError('replayed_nonce', 'Nonce already used.'); },
+  });
+  await withServer(server, async (baseUrl) => {
+    const response = await fetch(`${baseUrl}/settle`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        x402Version: 1,
+        paymentPayload: {
+          x402Version: 1,
+          payload: { authorization: { from: payer } },
+        },
+        paymentRequirements: {},
+      }),
+    });
+    assert.equal(response.status, 400);
+    assert.deepEqual(await response.json(), {
+      success: false,
+      errorReason: 'replayed_nonce',
+      errorMessage: 'Nonce already used.',
+      transaction: '',
+      network: 'base-sepolia',
+      payer,
+    });
   });
 });
 
@@ -209,6 +315,50 @@ test('resource server forwards matching v1 requirements and returns X-PAYMENT-RE
         assert.equal(body.x402Version, 1);
         assert.equal(body.paymentRequirements.resource, `${resourceUrl}/paid`);
       }
+    });
+  });
+});
+
+test('resource server returns v1 402 and X-PAYMENT-RESPONSE for a settlement failure', async () => {
+  const payer = Wallet.createRandom().address;
+  const failure = {
+    success: false,
+    errorReason: 'replayed_nonce',
+    errorMessage: 'Nonce already used.',
+    transaction: '',
+    network: 'base-sepolia',
+    payer,
+  };
+  const facilitator = createServer(async (request, response) => {
+    response.writeHead(request.url === '/settle' ? 400 : 200, { 'content-type': 'application/json' });
+    response.end(JSON.stringify(request.url === '/verify'
+      ? { isValid: true, payer }
+      : failure));
+  });
+
+  await withServer(facilitator, async (facilitatorUrl) => {
+    const resource = createResourceServer({
+      payTo: Wallet.createRandom().address,
+      facilitatorUrl,
+    });
+    await withServer(resource, async (resourceUrl) => {
+      const paymentPayload = { x402Version: 1, scheme: 'exact', network: 'base-sepolia', payload: {} };
+      const response = await fetch(`${resourceUrl}/paid`, {
+        headers: { 'x-payment': Buffer.from(JSON.stringify(paymentPayload)).toString('base64') },
+      });
+      assert.equal(response.status, 402);
+      const body = await response.json();
+      assert.equal(body.x402Version, 1);
+      assert.equal(body.error, 'Nonce already used.');
+      assert.equal(body.accepts.length, 1);
+      assert.equal(body.accepts[0].resource, `${resourceUrl}/paid`);
+      assert.deepEqual(JSON.parse(Buffer.from(response.headers.get('X-PAYMENT-RESPONSE'), 'base64').toString('utf8')), {
+        success: false,
+        errorReason: 'replayed_nonce',
+        transaction: '',
+        network: 'base-sepolia',
+        payer,
+      });
     });
   });
 });

@@ -456,9 +456,16 @@ function sendJson(response, status, body) {
   response.end(JSON.stringify(body));
 }
 
+function requestPayer(body) {
+  const payer = body?.paymentPayload?.payload?.authorization?.from;
+  if (typeof payer !== 'string' || !isAddress(payer)) return '';
+  return getAddress(payer);
+}
+
 export function createFacilitatorServer(core) {
   return createServer(async (request, response) => {
     let endpoint;
+    let body;
     try {
       const url = new URL(request.url, 'http://localhost');
       endpoint = url.pathname;
@@ -471,7 +478,7 @@ export function createFacilitatorServer(core) {
       }
 
       if (request.method === 'POST' && ['/verify', '/settle'].includes(url.pathname)) {
-        const body = await readJson(request);
+        body = await readJson(request);
         if (!body || typeof body !== 'object' || Array.isArray(body)) {
           throw new PaymentError('invalid_payment', 'Request envelope must be a JSON object.');
         }
@@ -494,6 +501,7 @@ export function createFacilitatorServer(core) {
           isValid: false,
           invalidReason: error.code ?? 'unexpected_verify_error',
           invalidMessage: error.message,
+          payer: requestPayer(body),
         });
       }
       return sendJson(response, status, {
@@ -502,6 +510,7 @@ export function createFacilitatorServer(core) {
         errorMessage: error.message,
         transaction: '',
         network: LEGACY_BASE_SEPOLIA_NETWORK,
+        payer: requestPayer(body),
       });
     }
   });
