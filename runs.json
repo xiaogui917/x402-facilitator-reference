@@ -9,7 +9,7 @@
     "name": "unit and HTTP tests",
     "command": "npm test",
     "exit_code": 0,
-    "output": "37 tests passed; 0 failed (Node.js v22.21.0)."
+    "output": "38 tests passed; 0 failed (Node.js v22.21.0)."
   },
   {
     "name": "Base Sepolia demo",

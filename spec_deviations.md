@@ -1,8 +1,17 @@
-# Spec Deviations
+# Spec Deviations and Simplifications
 
-- The HTTP resource server implements the task's x402 v1-style `X-PAYMENT`, `PAYMENT-REQUIRED`, `PAYMENT-RESPONSE`, and `maxAmountRequired` flow. The verifier also accepts v2-shaped payment requirements/payloads, but the resource server does not emit v2's `PAYMENT-SIGNATURE` request header or v2 response format.
-- The facilitator supports only Circle USDC on Base Sepolia and EIP-3009 `TransferWithAuthorization`; no other assets, chains, or payment schemes are implemented.
-- As requested in the brief, an authorization value greater than the required amount is accepted. The demo signs the exact requested amount.
-- The nonce reservation/replay cache is in memory and process-local. On-chain `authorizationState` is checked before settlement and is authoritative after settlement.
-- Settlement waits for one confirmation; replacement transactions, durable pending-state reconciliation, and multi-replica coordination are not implemented.
-- Faucet funding is external to the program: Circle's public testnet faucet provided 20 USDC, and OpenFaucet provided 0.01 ETH (tx `0xf6382d4c64b23f772f4b73212f0b82600abbfc421f57f43cc4385a842640f482`). The live Base Sepolia settlement completed in block `70145067` with status `0x1` (tx `0x34aad17e5c19e3b3bac0d690257876b650adb53b34ec3b63a8e040d427b931ce`), transferring 1,000 atomic USDC from payer `0xDFbdEAB67E4adAeadb8C362570740ab7060C99b0` to `0xE06BB13e3c2318CF4A89EbE8714b7531DF30A10E`. See `demo_transcript.txt` and `runs.json` for the successful demo record.
+- Protocol support is intentionally x402 v1 only: the resource server uses the v1 JSON 402 body, `X-PAYMENT` request header, `X-PAYMENT-RESPONSE` settlement header, `maxAmountRequired`, and `base-sepolia` network name. The facilitator rejects x402 v2 and does not advertise it.
+- The implementation is restricted to Circle USDC on Base Sepolia and EIP-3009 `TransferWithAuthorization`; it does not support other assets, chains, schemes, or settlement extensions.
+- As requested by the task brief and x402 v1 exact EVM flow, authorization values greater than `maxAmountRequired` are accepted. The demo pays exactly the advertised amount.
+- Verification reads current on-chain authorization state and payer balance for every request, including the verification immediately before settlement, and simulates the signed transfer. An independent on-chain transfer can still race between those checks and transaction inclusion.
+- Nonce reservations, settled-nonce tracking, and pending transaction hashes are in-memory and process-local. A pending hash is checked for a receipt before any retry can rebroadcast, but state is lost on restart and is not coordinated across replicas.
+- In-memory nonce reservations and used-nonce tracking have no expiry or size bound. Authorization-window checks rely on host-clock accuracy and do not reserve a separate margin for transaction inclusion.
+- Settlement waits for one confirmation. Transaction replacement and a deeper finality policy are not implemented.
+- The resource server does not persist a fulfillment/idempotency record. If settlement succeeds but the response is lost, a client retry cannot replay a stored successful response and will encounter the consumed authorization.
+- The facilitator key is supplied through an environment variable, and the demo's throwaway payer/facilitator keys are stored in ignored `.demo-keys.json` with mode `0600`. HSM/KMS custody, rate limiting, request authentication, and abuse monitoring are outside scope.
+- The project uses ethers `6.17.0` for EIP-712, ABI, and JSON-RPC operations rather than implementing cryptography and RPC handling with Node.js built-ins.
+- Testnet funding is external. The existing wallets were funded earlier by Circle's public testnet faucet (20 USDC) and OpenFaucet (0.01 ETH; funding transaction `0xf6382d4c64b23f772f4b73212f0b82600abbfc421f57f43cc4385a842640f482`). The fresh demo reused those wallets and needed no new funding.
+
+## Fresh Base Sepolia Demo
+
+Transaction `0x560b87210518f6e5dd1f1c74677e9955a068336fe7131bb98d685b8b4dd76a57` was independently retrieved from Base Sepolia chain ID `84532`. It was mined in block `70175732` with receipt status `0x1`; the call was `transferWithAuthorization` for 1,000 atomic USDC from payer `0xDFbdEAB67E4adAeadb8C362570740ab7060C99b0` to `0x6576513A5B66E4Bce39856BCc80a3Bc51F48930B`. The receipt contains matching `AuthorizationUsed` and `Transfer` events. Its authorization nonce is recorded in `demo_transcript.txt`. See `runs.json` for the portable commands and verification results.
