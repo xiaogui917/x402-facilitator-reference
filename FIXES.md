@@ -6,7 +6,7 @@
 4. `/verify` simulates the actual signed `transferWithAuthorization` call from the facilitator address and rejects simulation failures.
 5. The wire contract is strict x402 v1 only. Required payload/request versions, schemes, networks, v1 requirements, 402 body fields, settlement fields, and transfer method are validated; v2 is not advertised.
 6. The checked-in suite now covers malformed and wrong-network requests, future/expired windows, underpayment, chain guards, simulation failures, settlement argument mapping and confirmation, sequential/concurrent replay, pending receipt recovery, and fail-closed HTTP behavior.
-7. `runs.json` uses portable Node/npm commands and records the fresh run results.
+7. `runs.json` records the explicit Node 22 commands and latest run results.
 8. README and spec-deviation documentation now match the implementation and disclose process-local state, one-confirmation settlement, overpayment behavior, external funding, and production hardening limits.
 
 ## Verification
@@ -31,4 +31,15 @@ Nothing was submitted to BasedAgents.
 - `npm run demo`: fresh Base Sepolia settlement succeeded for 1,000 atomic USDC. Transaction `0x9cf2fc62c07d8d9766f7932d143c0ef1416294d51c268d8200aba92453510250`, block `70203303`, receipt status `0x1`.
 - Independent read-only RPC checks confirmed the transaction calldata and matching `AuthorizationUsed` and `Transfer` events.
 - JavaScript syntax checks passed; `npm audit --omit=dev` reported 0 vulnerabilities.
+- Nothing was submitted to BasedAgents.
+
+## Round-3 Finding 12 Fix
+
+12. After asynchronous verification, settlement re-reads the nonce reservation and reconciles any pending transaction hash installed by another request before taking broadcast ownership. The regression holds settlement A's verification while B broadcasts and times out, then verifies A returns the original pending hash, a later receipt lookup reconciles that same hash successfully, and exactly one broadcast occurred. The existing verifier-cleanup race tests remain in place. Code and regression commit: `0bbd33d`.
+
+### Round-3 Verification
+
+- `npm test`: 46 passed, 0 failed; all 45 pre-existing tests remain passing (Node.js v22.21.0).
+- `npm run demo`: fresh Base Sepolia settlement succeeded for 1,000 atomic USDC. Transaction `0xb89128fab9a2c1738fec6d97197187e28fbbaaa37d0a8b92a0d1c55aea101293`, block `70223587`, receipt status `0x1`.
+- Independent RPC verification confirmed the `transferWithAuthorization` calldata and matching `AuthorizationUsed` and `Transfer` events.
 - Nothing was submitted to BasedAgents.

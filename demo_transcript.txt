@@ -1,8 +1,8 @@
 GET /paid -> 402 Payment Required
-PaymentRequirements: {"scheme":"exact","network":"base-sepolia","maxAmountRequired":"1000","asset":"0x036CbD53842c5426634e7929541eC2318f3dCF7e","payTo":"0x0a26A66b039Dc42c173D5364BAeC3f61F961Cbc5","resource":"http://127.0.0.1:46793/paid","description":"Paid resource","mimeType":"application/json","outputSchema":null,"maxTimeoutSeconds":60,"extra":{"name":"USDC","version":"2"}}
-EIP-712 authorization signed: from=0xDFbdEAB67E4adAeadb8C362570740ab7060C99b0, to=0x0a26A66b039Dc42c173D5364BAeC3f61F961Cbc5, value=1000 atomic USDC, nonce=0x63b06e135ccf164c15325864e75365a54b7ac17a2361b9091466ade628c38c2c
+PaymentRequirements: {"scheme":"exact","network":"base-sepolia","maxAmountRequired":"1000","asset":"0x036CbD53842c5426634e7929541eC2318f3dCF7e","payTo":"0x20CC6145B569Bd9445717FA85a6E2670Ab99f4b6","resource":"http://127.0.0.1:36207/paid","description":"Paid resource","mimeType":"application/json","outputSchema":null,"maxTimeoutSeconds":60,"extra":{"name":"USDC","version":"2"}}
+EIP-712 authorization signed: from=0xDFbdEAB67E4adAeadb8C362570740ab7060C99b0, to=0x20CC6145B569Bd9445717FA85a6E2670Ab99f4b6, value=1000 atomic USDC, nonce=0x38b98fc819a67ecca255b8de3d696da1b559babc861726f84a2e41fd167c1440
 POST /verify -> isValid=true payer=0xDFbdEAB67E4adAeadb8C362570740ab7060C99b0 amount=1000
-POST /settle -> success=true network=base-sepolia transaction=0x9cf2fc62c07d8d9766f7932d143c0ef1416294d51c268d8200aba92453510250
+POST /settle -> success=true network=base-sepolia transaction=0xb89128fab9a2c1738fec6d97197187e28fbbaaa37d0a8b92a0d1c55aea101293
 GET /paid with X-PAYMENT -> 200
 Response: {"data":"paid resource","payer":"0xDFbdEAB67E4adAeadb8C362570740ab7060C99b0"}
-PAYMENT-RESPONSE: {"success":true,"transaction":"0x9cf2fc62c07d8d9766f7932d143c0ef1416294d51c268d8200aba92453510250","network":"base-sepolia","payer":"0xDFbdEAB67E4adAeadb8C362570740ab7060C99b0","amount":"1000"}
+PAYMENT-RESPONSE: {"success":true,"transaction":"0xb89128fab9a2c1738fec6d97197187e28fbbaaa37d0a8b92a0d1c55aea101293","network":"base-sepolia","payer":"0xDFbdEAB67E4adAeadb8C362570740ab7060C99b0","amount":"1000"}
