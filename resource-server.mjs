@@ -1,24 +1,14 @@
 import { createServer } from 'node:http';
-import { isAddress } from 'ethers';
-import { BASE_SEPOLIA_NETWORK, BASE_SEPOLIA_USDC } from './facilitator.mjs';
+import { getAddress, isAddress } from 'ethers';
+import { BASE_SEPOLIA_USDC } from './facilitator.mjs';
 
 const LEGACY_NETWORK = 'base-sepolia';
 
 export function createPaymentRequirements({ payTo, amount = '1000', x402Version = 1 }) {
   if (!payTo) throw new Error('PAY_TO is required.');
+  if (x402Version !== 1) throw new Error('Only the x402 v1 resource-server flow is supported.');
   if (!/^[0-9]+$/.test(String(amount)) || BigInt(amount) <= 0n) {
     throw new Error('PAID_AMOUNT must be a positive integer in USDC atomic units.');
-  }
-  if (x402Version === 2) {
-    return {
-      scheme: 'exact',
-      network: BASE_SEPOLIA_NETWORK,
-      amount: String(amount),
-      asset: BASE_SEPOLIA_USDC,
-      payTo,
-      maxTimeoutSeconds: 60,
-      extra: { assetTransferMethod: 'eip3009', name: 'USDC', version: '2' },
-    };
   }
   return {
     scheme: 'exact',
@@ -26,6 +16,10 @@ export function createPaymentRequirements({ payTo, amount = '1000', x402Version 
     maxAmountRequired: String(amount),
     asset: BASE_SEPOLIA_USDC,
     payTo,
+    resource: 'http://localhost/paid',
+    description: 'Paid resource',
+    mimeType: 'application/json',
+    outputSchema: null,
     maxTimeoutSeconds: 60,
     extra: { name: 'USDC', version: '2' },
   };
@@ -58,7 +52,7 @@ async function postJson(url, body) {
   });
   const result = await response.json();
   if (!response.ok) {
-    const error = new Error(result.message ?? `Facilitator returned HTTP ${response.status}.`);
+    const error = new Error(result.message ?? result.errorMessage ?? `Facilitator returned HTTP ${response.status}.`);
     error.status = response.status;
     error.body = result;
     throw error;
@@ -83,7 +77,8 @@ function assertSuccessfulSettlement(settlement, verification, requirements) {
   if (settlement.network !== requirements.network) {
     invalid('Facilitator settlement network does not match the payment requirements.');
   }
-  if (!isAddress(settlement.payer) || settlement.payer !== verification.payer) {
+  if (!isAddress(settlement.payer) || !isAddress(verification.payer)
+    || getAddress(settlement.payer) !== getAddress(verification.payer)) {
     invalid('Facilitator settlement payer does not match the verified payer.');
   }
 }
@@ -95,7 +90,7 @@ export function createResourceServer({
   x402Version = 1,
   onPaymentStep,
 } = {}) {
-  const paymentRequirements = createPaymentRequirements({ payTo, amount, x402Version });
+  const basePaymentRequirements = createPaymentRequirements({ payTo, amount, x402Version });
 
   return createServer(async (request, response) => {
     const url = new URL(request.url, 'http://localhost');
@@ -107,30 +102,45 @@ export function createResourceServer({
         return sendJson(response, 400, { error: 'invalid_payment_header', message: error.message });
       }
 
+      const paymentRequirements = {
+        ...basePaymentRequirements,
+        resource: new URL(request.url, `http://${request.headers.host ?? 'localhost'}`).href,
+      };
+
       if (!paymentPayload) {
         return sendJson(response, 402, {
           x402Version,
+          error: 'Payment is required to access this resource.',
           accepts: [paymentRequirements],
-        }, {
-          'payment-required': encodeHeader({ x402Version, accepts: [paymentRequirements] }),
         });
       }
 
-      const facilitatorBody = { paymentPayload, paymentRequirements };
+      const facilitatorBody = { x402Version, paymentPayload, paymentRequirements };
       try {
         const verification = await postJson(`${facilitatorUrl}/verify`, facilitatorBody);
         if (!verification.isValid) {
-          return sendJson(response, 402, { error: 'payment_invalid', verification });
+          return sendJson(response, 402, {
+            x402Version,
+            error: verification.invalidMessage ?? 'Payment verification failed.',
+            accepts: [basePaymentRequirements],
+          });
         }
         onPaymentStep?.({ step: 'verify', result: verification });
         const settlement = await postJson(`${facilitatorUrl}/settle`, facilitatorBody);
         onPaymentStep?.({ step: 'settle', result: settlement });
         assertSuccessfulSettlement(settlement, verification, paymentRequirements);
         return sendJson(response, 200, { data: 'paid resource', payer: settlement.payer }, {
-          'payment-response': encodeHeader(settlement),
+          'X-PAYMENT-RESPONSE': encodeHeader(settlement),
         });
       } catch (error) {
         const status = error.status === 400 ? 402 : 502;
+        if (status === 402) {
+          return sendJson(response, status, {
+            x402Version,
+            error: error.body?.message ?? error.message,
+            accepts: [basePaymentRequirements],
+          });
+        }
         return sendJson(response, status, {
           error: error.body?.error ?? 'facilitator_error',
           message: error.body?.message ?? error.message,

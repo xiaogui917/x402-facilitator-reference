@@ -84,8 +84,8 @@ function normalizeRequirements(requirements, domain = USDC_DOMAIN) {
   if (requirements.scheme !== 'exact') {
     fail('unsupported_scheme', 'Only the exact payment scheme is supported.');
   }
-  if (![BASE_SEPOLIA_NETWORK, LEGACY_BASE_SEPOLIA_NETWORK].includes(requirements.network)) {
-    fail('unsupported_network', 'Only Base Sepolia is supported.');
+  if (requirements.network !== LEGACY_BASE_SEPOLIA_NETWORK) {
+    fail('unsupported_network', 'The v1 facilitator supports only base-sepolia.');
   }
   if (!isAddress(requirements.asset)) {
     fail('invalid_requirements', 'paymentRequirements.asset is required.');
@@ -99,25 +99,39 @@ function normalizeRequirements(requirements, domain = USDC_DOMAIN) {
     fail('invalid_requirements', 'paymentRequirements.payTo must be an EVM address.');
   }
 
-  const requiredAmount = requirements.maxAmountRequired ?? requirements.amount;
+  if (typeof requirements.resource !== 'string' || requirements.resource.length === 0) {
+    fail('invalid_requirements', 'paymentRequirements.resource is required.');
+  }
+  if (typeof requirements.description !== 'string' || requirements.description.length === 0) {
+    fail('invalid_requirements', 'paymentRequirements.description is required.');
+  }
+  if (!Number.isSafeInteger(requirements.maxTimeoutSeconds) || requirements.maxTimeoutSeconds <= 0) {
+    fail('invalid_requirements', 'paymentRequirements.maxTimeoutSeconds must be a positive integer.');
+  }
+
+  const requiredAmount = requirements.maxAmountRequired;
   if (requiredAmount === undefined) {
-    fail('invalid_requirements', 'paymentRequirements must include maxAmountRequired or amount.');
+    fail('invalid_requirements', 'paymentRequirements.maxAmountRequired is required for v1.');
   }
   const amount = asAmount(requiredAmount, 'required amount');
   if (amount <= 0n) {
     fail('invalid_requirements', 'required amount must be greater than zero.');
   }
 
-  const name = requirements.extra?.name ?? requirements.name ?? domain.name;
-  const version = requirements.extra?.version ?? requirements.version ?? domain.version;
+  const name = requirements.extra?.name;
+  const version = requirements.extra?.version;
   if (name !== domain.name || version !== domain.version) {
     fail('unsupported_domain', `Base Sepolia USDC uses the EIP-712 domain ${domain.name} version ${domain.version}.`);
+  }
+  if (requirements.extra?.assetTransferMethod !== undefined && requirements.extra.assetTransferMethod !== 'eip3009') {
+    fail('unsupported_transfer_method', 'Only the eip3009 transferWithAuthorization method is supported.');
   }
 
   return {
     amount,
     payTo: getAddress(payTo),
     asset: getAddress(requirements.asset),
+    network: requirements.network,
     domain: {
       ...domain,
       chainId: Number(BASE_SEPOLIA_CHAIN_ID),
@@ -127,12 +141,22 @@ function normalizeRequirements(requirements, domain = USDC_DOMAIN) {
 }
 
 function normalizePayload(paymentPayload) {
-  if (!paymentPayload || typeof paymentPayload !== 'object') {
+  if (!paymentPayload || typeof paymentPayload !== 'object' || Array.isArray(paymentPayload)) {
     fail('invalid_payment', 'paymentPayload must be an object.');
   }
-  const body = paymentPayload.payload && typeof paymentPayload.payload === 'object'
-    ? paymentPayload.payload
-    : paymentPayload;
+  if (paymentPayload.x402Version !== 1) {
+    fail('unsupported_version', 'Only x402 version 1 is supported.');
+  }
+  if (paymentPayload.scheme !== 'exact') {
+    fail('unsupported_scheme', 'The v1 payment payload must use the exact scheme.');
+  }
+  if (paymentPayload.network !== LEGACY_BASE_SEPOLIA_NETWORK) {
+    fail('unsupported_network', 'The v1 payment payload must target base-sepolia.');
+  }
+  const body = paymentPayload.payload;
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    fail('invalid_payment', 'paymentPayload.payload is required for v1.');
+  }
   const authorization = body.authorization;
   const signature = body.signature;
   if (!authorization || typeof authorization !== 'object') {
@@ -204,20 +228,6 @@ export class FacilitatorCore {
     const requirements = normalizeRequirements(paymentRequirements, this.domain);
     const { authorization, signature } = normalizePayload(paymentPayload);
     const nonceKey = `${authorization.from.toLowerCase()}:${authorization.nonce.toLowerCase()}`;
-
-    if (paymentPayload.x402Version !== undefined && ![1, 2].includes(paymentPayload.x402Version)) {
-      fail('unsupported_version', 'Only x402 versions 1 and 2 are supported.');
-    }
-    const selected = paymentPayload.accepted ?? paymentPayload;
-    if (selected.scheme !== undefined && selected.scheme !== 'exact') {
-      fail('unsupported_scheme', 'Only the exact payment scheme is supported.');
-    }
-    if (selected.network !== undefined && ![BASE_SEPOLIA_NETWORK, LEGACY_BASE_SEPOLIA_NETWORK].includes(selected.network)) {
-      fail('unsupported_network', 'The payment payload must target Base Sepolia.');
-    }
-    if (selected.asset !== undefined && (!isAddress(selected.asset) || getAddress(selected.asset) !== requirements.asset)) {
-      fail('unsupported_asset', 'The payment payload asset does not match paymentRequirements.asset.');
-    }
 
     if (authorization.to !== requirements.payTo) {
       fail('wrong_recipient', 'authorization.to does not match paymentRequirements.payTo.');
@@ -357,7 +367,7 @@ export class FacilitatorCore {
       return {
         success: true,
         transaction: tx.hash,
-        network: BASE_SEPOLIA_NETWORK,
+        network: requirements.network,
         payer: verification.payer,
         amount: authorization.value.toString(),
       };
@@ -381,7 +391,7 @@ export class FacilitatorCore {
       errorReason: 'settlement_pending',
       errorMessage: `Transaction ${transaction} was broadcast but is not confirmed yet.`,
       transaction,
-      network: BASE_SEPOLIA_NETWORK,
+      network: LEGACY_BASE_SEPOLIA_NETWORK,
       payer: authorization.from,
       amount: authorization.value.toString(),
     };
@@ -445,20 +455,26 @@ function sendJson(response, status, body) {
 
 export function createFacilitatorServer(core) {
   return createServer(async (request, response) => {
+    let endpoint;
     try {
       const url = new URL(request.url, 'http://localhost');
+      endpoint = url.pathname;
       if (request.method === 'GET' && url.pathname === '/supported') {
         return sendJson(response, 200, {
           kinds: [
             { x402Version: 1, scheme: 'exact', network: LEGACY_BASE_SEPOLIA_NETWORK },
-            { x402Version: 2, scheme: 'exact', network: BASE_SEPOLIA_NETWORK },
           ],
-          networks: [BASE_SEPOLIA_NETWORK],
         });
       }
 
       if (request.method === 'POST' && ['/verify', '/settle'].includes(url.pathname)) {
         const body = await readJson(request);
+        if (!body || typeof body !== 'object' || Array.isArray(body)) {
+          throw new PaymentError('invalid_payment', 'Request envelope must be a JSON object.');
+        }
+        if (body.x402Version !== 1 || body.paymentPayload?.x402Version !== body.x402Version) {
+          throw new PaymentError('unsupported_version', 'The request and payment payload must both use x402 version 1.');
+        }
         if (url.pathname === '/verify') {
           const result = await core.verify(body.paymentPayload, body.paymentRequirements);
           return sendJson(response, 200, result);
@@ -470,11 +486,19 @@ export function createFacilitatorServer(core) {
       return sendJson(response, 404, { error: 'not_found' });
     } catch (error) {
       const status = error instanceof PaymentError ? 400 : 500;
+      if (endpoint === '/verify') {
+        return sendJson(response, status, {
+          isValid: false,
+          invalidReason: error.code ?? 'unexpected_verify_error',
+          invalidMessage: error.message,
+        });
+      }
       return sendJson(response, status, {
-        isValid: false,
         success: false,
-        error: error.code ?? 'internal_error',
-        message: error.message,
+        errorReason: error.code ?? 'unexpected_settle_error',
+        errorMessage: error.message,
+        transaction: '',
+        network: LEGACY_BASE_SEPOLIA_NETWORK,
       });
     }
   });

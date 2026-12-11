@@ -8,13 +8,13 @@ The chain ID is fixed to Base Sepolia (`84532`) in code. The configured RPC is c
 
 ## What is implemented
 
-- `GET /supported` advertises the `exact` scheme on Base Sepolia.
-- `POST /verify` checks the EIP-3009 EIP-712 signature and recovered payer, authorization time window, payee, USDC contract, required amount, payer balance, Base Sepolia network guard, on-chain `authorizationState`, and an in-process nonce reservation.
+- `GET /supported` advertises only x402 v1 `exact` on Base Sepolia.
+- `POST /verify` checks the complete v1 payment envelope, EIP-3009 EIP-712 signature and recovered payer, authorization time window, payee, USDC contract, required amount, payer balance, Base Sepolia network guard, on-chain `authorizationState`, an in-process nonce reservation, and a simulated `transferWithAuthorization` call.
 - `POST /settle` submits `transferWithAuthorization` from the facilitator wallet and waits for one confirmation.
-- The toy resource server returns HTTP 402 and payment requirements from `GET /paid`. A Base64 JSON `X-PAYMENT` retry is sent to `/verify`, then `/settle`; a successful response includes Base64 JSON in `PAYMENT-RESPONSE`.
+- The toy resource server returns the complete v1 JSON 402 response from `GET /paid`. A Base64 JSON `X-PAYMENT` retry is sent to `/verify`, then `/settle`; a successful response includes Base64 JSON in `X-PAYMENT-RESPONSE`.
 - The demo client generates or reuses local throwaway keys, signs the typed authorization, and runs the full HTTP exchange against local servers connected to Base Sepolia.
 
-This small example follows the EIP-3009 `exact` flow in the [x402 EVM exact scheme](https://github.com/x402-foundation/x402/blob/main/specs/schemes/exact/scheme_exact_evm.md) and Circle's [USDC contract address list](https://developers.circle.com/stablecoins/usdc-contract-addresses). The demo uses the task's `X-PAYMENT` request header and `maxAmountRequired` field; current x402 v2 uses `PAYMENT-SIGNATURE` / `PAYMENT-REQUIRED` headers and CAIP-2 network identifiers. The facilitator accepts either `base-sepolia` or `eip155:84532` as the requirement network, while the toy resource server is configured for the task's v1-style `X-PAYMENT` flow.
+This small example follows the x402 v1 HTTP transport and EIP-3009 `exact` flow in the [x402 EVM exact scheme](https://github.com/x402-foundation/x402/blob/main/specs/schemes/exact/scheme_exact_evm.md) and Circle's [USDC contract address list](https://developers.circle.com/stablecoins/usdc-contract-addresses). It intentionally supports v1 only: the challenge is a JSON body, the payment request uses `X-PAYMENT`, the settlement response uses `X-PAYMENT-RESPONSE`, and the network identifier is `base-sepolia`. It does not implement or advertise x402 v2.
 
 ## Run
 
@@ -43,16 +43,16 @@ The checked-in `demo_transcript.txt` records a successful live Base Sepolia paym
 - Nonce reservations and settled-nonce tracking are in memory. They are lost on restart and are not shared across replicas.
 - There is no rate limiting, request authentication, abuse monitoring, or per-customer policy.
 - The HTTP example has no TLS termination, origin controls, or request quotas.
-- RPC reliability, confirmation depth, transaction replacement, and pending settlement reconciliation are intentionally minimal.
+- RPC reliability, confirmation depth, and transaction replacement are intentionally minimal. Broadcast hashes and pending receipts are reconciled in-process; that state is not durable or shared across replicas.
 - Verification uses an RPC read for balance and authorization state; settlement can still race with another facilitator or an independent on-chain use of the authorization.
 - The toy resource server pays before returning the response and has no durable fulfillment/idempotency record for a client retry after settlement.
 - The implementation supports one token, one network, EIP-3009, and the task's v1-style resource-server header. Other x402 versions, schemes, assets, chains, and settlement extensions are outside scope.
 
 ## Spec deviations and simplifications
 
-- The resource server uses the task-requested `X-PAYMENT` header and `maxAmountRequired` requirement shape. The current x402 v2 standard uses the `PAYMENT-SIGNATURE` header and `amount` field; v2 parsing is accepted by the verifier, but the resource server does not emit v2 headers.
+- The implementation is x402 v1 only. It uses the task-requested `X-PAYMENT` request header and `maxAmountRequired` requirement shape; x402 v2 headers, requirements, and payloads are not implemented or advertised.
 - The verifier follows the task brief's `authorization.value >= required amount` rule. The demo itself signs exactly the advertised amount.
 - The replay cache is process-local and held only for the lifetime of the process. On-chain `authorizationState` remains the durable source after settlement.
-- Settlement waits for one confirmation and does not implement shared pending-transaction reconciliation.
+- Settlement waits for one confirmation and can reconcile a pending transaction receipt only within the current process.
 - The demo's faucet funding is performed outside the program. It records both throwaway wallet addresses so they can be funded and re-used; faucet amounts and availability depend on the faucet at run time.
 - Only Base Sepolia USDC is supported; startup checks the live Circle contract's `USDC` / `2` EIP-712 domain.

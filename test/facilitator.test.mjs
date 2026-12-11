@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Interface, Wallet, hexlify, randomBytes } from 'ethers';
+import { Interface, Signature, Wallet, hexlify, randomBytes } from 'ethers';
 import {
   BASE_SEPOLIA_CHAIN_ID,
   BASE_SEPOLIA_USDC,
@@ -22,7 +22,11 @@ const AUTHORIZATION_TYPES = {
 async function fixture({
   used = false,
   balance = 1_000_000n,
+  value = '1000',
+  maxAmountRequired = '1000',
+  validAfter = 900,
   validBefore = 2_000,
+  now = 1_000,
   to,
   chainId = BASE_SEPOLIA_CHAIN_ID,
   providerChainId = BASE_SEPOLIA_CHAIN_ID,
@@ -36,16 +40,19 @@ async function fixture({
   const requirements = {
     scheme: 'exact',
     network: 'base-sepolia',
-    maxAmountRequired: '1000',
+    maxAmountRequired,
     asset: BASE_SEPOLIA_USDC,
     payTo: to ?? payTo,
+    resource: 'https://example.test/paid',
+    description: 'Test paid resource',
+    maxTimeoutSeconds: 3_600,
     extra: { name: 'USDC', version: '2' },
   };
   const authorization = {
     from: payer.address,
     to: payTo,
-    value: '1000',
-    validAfter: '900',
+    value: String(value),
+    validAfter: String(validAfter),
     validBefore: String(validBefore),
     nonce: hexlify(randomBytes(32)),
   };
@@ -59,7 +66,12 @@ async function fixture({
     AUTHORIZATION_TYPES,
     authorization,
   );
-  const paymentPayload = { payload: { authorization, signature } };
+  const paymentPayload = {
+    x402Version: 1,
+    scheme: 'exact',
+    network: 'base-sepolia',
+    payload: { authorization, signature },
+  };
   const token = {
     state: { used, balance, stateReads: 0, balanceReads: 0 },
     authorizationState: async () => {
@@ -86,7 +98,7 @@ async function fixture({
     token,
     signingToken,
     chainId,
-    now: () => 1_000,
+    now: () => now,
   });
   return { core, paymentPayload, requirements, token, provider, simulations };
 }
@@ -103,6 +115,16 @@ test('rejects an expired authorization window', async () => {
   await assert.rejects(core.verify(paymentPayload, requirements), { code: 'authorization_expired' });
 });
 
+test('rejects a not-yet-valid authorization window', async () => {
+  const { core, paymentPayload, requirements } = await fixture({ validAfter: 1_000 });
+  await assert.rejects(core.verify(paymentPayload, requirements), { code: 'authorization_expired' });
+});
+
+test('rejects an authorization below the required amount', async () => {
+  const { core, paymentPayload, requirements } = await fixture({ value: '999' });
+  await assert.rejects(core.verify(paymentPayload, requirements), { code: 'insufficient_amount' });
+});
+
 test('rejects an authorization for a different recipient', async () => {
   const { core, paymentPayload, requirements } = await fixture({ to: Wallet.createRandom().address });
   await assert.rejects(core.verify(paymentPayload, requirements), { code: 'wrong_recipient' });
@@ -111,6 +133,70 @@ test('rejects an authorization for a different recipient', async () => {
 test('rejects a nonce already used by the USDC contract', async () => {
   const { core, paymentPayload, requirements } = await fixture({ used: true });
   await assert.rejects(core.verify(paymentPayload, requirements), { code: 'replayed_nonce' });
+});
+
+test('rejects a payment payload missing required v1 envelope fields', async () => {
+  const { core, paymentPayload, requirements } = await fixture();
+  const malformed = { ...paymentPayload };
+  delete malformed.x402Version;
+  delete malformed.scheme;
+  delete malformed.network;
+  await assert.rejects(core.verify(malformed, requirements), { code: 'unsupported_version' });
+});
+
+test('rejects a malformed v1 payload without authorization or signature', async () => {
+  const { core, paymentPayload, requirements } = await fixture();
+  await assert.rejects(
+    core.verify({ ...paymentPayload, payload: { authorization: {} } }, requirements),
+    { code: 'invalid_signature' },
+  );
+  await assert.rejects(
+    core.verify({ ...paymentPayload, payload: { signature: paymentPayload.payload.signature } }, requirements),
+    { code: 'invalid_payment' },
+  );
+});
+
+test('rejects v2-shaped payloads because this facilitator supports only v1', async () => {
+  const { core, paymentPayload, requirements } = await fixture();
+  const v2Payload = {
+    x402Version: 2,
+    accepted: {
+      scheme: 'exact', network: 'eip155:84532', amount: '1000', asset: BASE_SEPOLIA_USDC,
+      payTo: requirements.payTo, extra: { assetTransferMethod: 'unsupported' },
+    },
+    payload: paymentPayload.payload,
+  };
+  await assert.rejects(core.verify(v2Payload, requirements), { code: 'unsupported_version' });
+});
+
+test('rejects a payload whose network does not match the v1 requirement network', async () => {
+  const { core, paymentPayload, requirements } = await fixture();
+  await assert.rejects(
+    core.verify({ ...paymentPayload, network: 'eip155:84532' }, requirements),
+    { code: 'unsupported_network' },
+  );
+});
+
+test('rejects requirements with an unsupported network or incomplete v1 fields', async () => {
+  const { core, paymentPayload, requirements } = await fixture();
+  await assert.rejects(
+    core.verify(paymentPayload, { ...requirements, network: 'eip155:84532' }),
+    { code: 'unsupported_network' },
+  );
+  const incomplete = { ...requirements };
+  delete incomplete.resource;
+  await assert.rejects(core.verify(paymentPayload, incomplete), { code: 'invalid_requirements' });
+});
+
+test('rejects an explicitly unsupported asset transfer method', async () => {
+  const { core, paymentPayload, requirements } = await fixture();
+  await assert.rejects(
+    core.verify(paymentPayload, {
+      ...requirements,
+      extra: { ...requirements.extra, assetTransferMethod: 'permit2' },
+    }),
+    { code: 'unsupported_transfer_method' },
+  );
 });
 
 test('rejects a locally reserved nonce when reused for another payment', async () => {
@@ -137,6 +223,18 @@ test('refuses verification when the connected RPC reports mainnet', async () => 
   await assert.rejects(core.verify(paymentPayload, requirements), { code: 'unsupported_network' });
 });
 
+test('refuses settlement on a non-testnet RPC before broadcasting', async () => {
+  let broadcasts = 0;
+  const { core, paymentPayload, requirements } = await fixture({
+    providerChainId: 8_453n,
+    signingToken: {
+      transferWithAuthorization: async () => { broadcasts += 1; throw new Error('must not broadcast'); },
+    },
+  });
+  await assert.rejects(core.settle(paymentPayload, requirements), { code: 'unsupported_network' });
+  assert.equal(broadcasts, 0);
+});
+
 test('accepts a valid Base Sepolia authorization', async () => {
   const { core, paymentPayload, requirements } = await fixture();
   const result = await core.verify(paymentPayload, requirements);
@@ -158,6 +256,86 @@ test('rechecks payer balance after an initial successful verification', async ()
   token.state.balance = 0n;
   await assert.rejects(core.verify(paymentPayload, requirements), { code: 'insufficient_balance' });
   assert.equal(token.state.balanceReads, 2);
+});
+
+test('settlement maps the authorization fields and waits for one successful confirmation', async () => {
+  const transaction = `0x${'78'.repeat(32)}`;
+  let args;
+  let waitArgs;
+  const signingToken = {
+    transferWithAuthorization: async (...transferArgs) => {
+      args = transferArgs;
+      return {
+        hash: transaction,
+        wait: async (...confirmationArgs) => {
+          waitArgs = confirmationArgs;
+          return { status: 1 };
+        },
+      };
+    },
+  };
+  const { core, paymentPayload, requirements } = await fixture({ signingToken });
+  const authorization = paymentPayload.payload.authorization;
+  const expectedSignature = Signature.from(paymentPayload.payload.signature);
+  const result = await core.settle(paymentPayload, requirements);
+  assert.equal(result.success, true);
+  assert.equal(result.transaction, transaction);
+  assert.deepEqual(args, [
+    authorization.from,
+    authorization.to,
+    1_000n,
+    900n,
+    2_000n,
+    authorization.nonce,
+    expectedSignature.v,
+    expectedSignature.r,
+    expectedSignature.s,
+  ]);
+  assert.deepEqual(waitArgs, [1, 90_000]);
+});
+
+test('does not rebroadcast a successfully settled nonce on a sequential retry', async () => {
+  let broadcasts = 0;
+  const signingToken = {
+    transferWithAuthorization: async () => {
+      broadcasts += 1;
+      return { hash: `0x${'9a'.repeat(32)}`, wait: async () => ({ status: 1 }) };
+    },
+  };
+  const { core, paymentPayload, requirements } = await fixture({ signingToken });
+  await core.settle(paymentPayload, requirements);
+  await assert.rejects(core.settle(paymentPayload, requirements), { code: 'replayed_nonce' });
+  assert.equal(broadcasts, 1);
+});
+
+test('concurrent settlement requests broadcast at most once', async () => {
+  let broadcasts = 0;
+  let markWaitStarted;
+  let finishReceipt;
+  const waitStarted = new Promise((resolve) => { markWaitStarted = resolve; });
+  const receiptPending = new Promise((resolve) => { finishReceipt = resolve; });
+  const signingToken = {
+    transferWithAuthorization: async () => {
+      broadcasts += 1;
+      return {
+        hash: `0x${'ab'.repeat(32)}`,
+        wait: async () => {
+          markWaitStarted();
+          return receiptPending;
+        },
+      };
+    },
+  };
+  const { core, paymentPayload, requirements } = await fixture({ signingToken });
+  const firstSettlement = core.settle(paymentPayload, requirements);
+  await waitStarted;
+  const concurrentSettlement = await core.settle(paymentPayload, requirements);
+  assert.equal(concurrentSettlement.success, false);
+  assert.equal(concurrentSettlement.errorReason, 'settlement_pending');
+  assert.equal(broadcasts, 1);
+  finishReceipt({ status: 1 });
+  assert.equal((await firstSettlement).success, true);
+  assert.equal(broadcasts, 1);
 });
 
 test('simulates the signed transfer from the facilitator context', async () => {

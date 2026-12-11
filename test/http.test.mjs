@@ -2,8 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { Wallet } from 'ethers';
-import { BASE_SEPOLIA_NETWORK, BASE_SEPOLIA_USDC, createFacilitatorServer } from '../facilitator.mjs';
-import { createResourceServer } from '../resource-server.mjs';
+import { BASE_SEPOLIA_USDC, createFacilitatorServer } from '../facilitator.mjs';
+import { createPaymentRequirements, createResourceServer } from '../resource-server.mjs';
 
 async function withServer(server, run) {
   await new Promise((resolve, reject) => {
@@ -18,18 +18,92 @@ async function withServer(server, run) {
   }
 }
 
-test('GET /supported advertises exact on Base Sepolia', async () => {
+async function readBody(request) {
+  let input = '';
+  request.setEncoding('utf8');
+  for await (const chunk of request) input += chunk;
+  return JSON.parse(input);
+}
+
+test('GET /supported advertises only the implemented v1 exact Base Sepolia kind', async () => {
   const core = { verify() {}, settle() {} };
   const server = createFacilitatorServer(core);
   await withServer(server, async (baseUrl) => {
     const response = await fetch(`${baseUrl}/supported`);
     const body = await response.json();
     assert.equal(response.status, 200);
-    assert.ok(body.kinds.some((kind) => kind.scheme === 'exact' && kind.network === BASE_SEPOLIA_NETWORK));
+    assert.deepEqual(body.kinds, [{ x402Version: 1, scheme: 'exact', network: 'base-sepolia' }]);
+    assert.equal('networks' in body, false);
+    assert.equal('extensions' in body, false);
+    assert.equal('signers' in body, false);
   });
 });
 
-test('GET /paid returns 402 requirements and PAYMENT-REQUIRED', async () => {
+test('POST /verify rejects missing or inconsistent facilitator version envelopes', async () => {
+  let calls = 0;
+  const server = createFacilitatorServer({
+    verify: async () => { calls += 1; return { isValid: true }; },
+    settle: async () => ({ success: true }),
+  });
+  await withServer(server, async (baseUrl) => {
+    for (const body of [
+      { paymentPayload: { x402Version: 1 }, paymentRequirements: {} },
+      { x402Version: 2, paymentPayload: { x402Version: 1 }, paymentRequirements: {} },
+    ]) {
+      const response = await fetch(`${baseUrl}/verify`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const result = await response.json();
+      assert.equal(response.status, 400);
+      assert.equal(result.isValid, false);
+      assert.equal(result.invalidReason, 'unsupported_version');
+    }
+  });
+  assert.equal(calls, 0);
+});
+
+test('resource server refuses to advertise x402 v2 without implementing it', () => {
+  assert.throws(() => createPaymentRequirements({ payTo: Wallet.createRandom().address, x402Version: 2 }));
+});
+
+test('resource server forwards matching v1 requirements and returns X-PAYMENT-RESPONSE', async () => {
+  const payer = Wallet.createRandom().address;
+  const transaction = `0x${'56'.repeat(32)}`;
+  const calls = [];
+  const facilitator = createServer(async (request, response) => {
+    calls.push({ path: request.url, body: await readBody(request) });
+    response.writeHead(200, { 'content-type': 'application/json' });
+    response.end(JSON.stringify(request.url === '/verify'
+      ? { isValid: true, payer }
+      : { success: true, transaction, network: 'base-sepolia', payer }));
+  });
+
+  await withServer(facilitator, async (facilitatorUrl) => {
+    const resource = createResourceServer({ payTo: Wallet.createRandom().address, facilitatorUrl });
+    await withServer(resource, async (resourceUrl) => {
+      const paymentPayload = { x402Version: 1, scheme: 'exact', network: 'base-sepolia', payload: {} };
+      const response = await fetch(`${resourceUrl}/paid`, {
+        headers: { 'X-PAYMENT': Buffer.from(JSON.stringify(paymentPayload)).toString('base64') },
+      });
+      assert.equal(response.status, 200);
+      assert.deepEqual(await response.json(), { data: 'paid resource', payer });
+      const settlementHeader = response.headers.get('X-PAYMENT-RESPONSE');
+      assert.ok(settlementHeader);
+      assert.deepEqual(JSON.parse(Buffer.from(settlementHeader, 'base64').toString('utf8')), {
+        success: true, transaction, network: 'base-sepolia', payer,
+      });
+      assert.deepEqual(calls.map(({ path }) => path), ['/verify', '/settle']);
+      for (const { body } of calls) {
+        assert.equal(body.x402Version, 1);
+        assert.equal(body.paymentRequirements.resource, `${resourceUrl}/paid`);
+      }
+    });
+  });
+});
+
+test('GET /paid returns complete v1 402 requirements in the response body', async () => {
   const server = createResourceServer({
     payTo: Wallet.createRandom().address,
     amount: '1000',
@@ -38,10 +112,19 @@ test('GET /paid returns 402 requirements and PAYMENT-REQUIRED', async () => {
   await withServer(server, async (baseUrl) => {
     const response = await fetch(`${baseUrl}/paid`);
     const body = await response.json();
-    const required = JSON.parse(Buffer.from(response.headers.get('payment-required'), 'base64').toString('utf8'));
     assert.equal(response.status, 402);
+    assert.equal(typeof body.error, 'string');
+    assert.equal(body.x402Version, 1);
+    assert.equal(body.accepts[0].resource, `${baseUrl}/paid`);
+    assert.equal(typeof body.accepts[0].resource, 'string');
+    assert.equal(typeof body.accepts[0].description, 'string');
+    assert.equal(body.accepts[0].mimeType, 'application/json');
+    assert.equal(body.accepts[0].outputSchema, null);
     assert.equal(body.accepts[0].asset, BASE_SEPOLIA_USDC);
-    assert.equal(required.accepts[0].maxAmountRequired, '1000');
+    assert.equal(body.accepts[0].maxAmountRequired, '1000');
+    assert.equal(body.accepts[0].maxTimeoutSeconds, 60);
+    assert.deepEqual(body.accepts[0].extra, { name: 'USDC', version: '2' });
+    assert.equal(response.headers.get('PAYMENT-REQUIRED'), null);
   });
 });
 
@@ -72,7 +155,7 @@ for (const [name, settlement] of [
         assert.equal(response.status, 502);
         assert.equal(body.error, settlement.errorReason ?? 'invalid_settlement_response');
         assert.notEqual(body.data, 'paid resource');
-        assert.equal(response.headers.get('payment-response'), null);
+        assert.equal(response.headers.get('X-PAYMENT-RESPONSE'), null);
       });
     });
   });

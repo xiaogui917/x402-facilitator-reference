@@ -176,7 +176,7 @@ async function runDemo() {
     transcript.push(`GET /paid with X-PAYMENT -> ${paid.status}`);
     transcript.push(`Response: ${JSON.stringify(body)}`);
     if (!paid.ok) throw new Error(`Paid resource returned HTTP ${paid.status}: ${JSON.stringify(body)}`);
-    const settlement = jsonFromHeader(paid.headers.get('payment-response'));
+    const settlement = jsonFromHeader(paid.headers.get('X-PAYMENT-RESPONSE'));
     transcript.push(`PAYMENT-RESPONSE: ${JSON.stringify(settlement)}`);
     const output = `${transcript.join('\n')}\n`;
     console.log('\n--- demo transcript ---');
