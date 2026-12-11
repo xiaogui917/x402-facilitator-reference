@@ -524,6 +524,65 @@ test('a delayed verification failure preserves and reconciles the pending broadc
   assert.equal(broadcasts, 1);
 });
 
+test('a delayed successful verification reconciles an interleaved pending hash without rebroadcasting', async () => {
+  const firstSimulationStarted = deferred();
+  const firstSimulation = deferred();
+  const transaction = `0x${'fa'.repeat(32)}`;
+  let simulationCount = 0;
+  let broadcasts = 0;
+  let receipt = null;
+  const receiptHashes = [];
+  const signingToken = {
+    transferWithAuthorization: async () => {
+      broadcasts += 1;
+      return {
+        hash: transaction,
+        wait: async () => {
+          const error = new Error('wait for transaction timeout');
+          error.code = 'TIMEOUT';
+          throw error;
+        },
+      };
+    },
+  };
+  const { core, paymentPayload, requirements } = await fixture({
+    simulate: async () => {
+      simulationCount += 1;
+      if (simulationCount === 1) {
+        firstSimulationStarted.resolve();
+        return firstSimulation.promise;
+      }
+      return '0x';
+    },
+    signingToken,
+    getReceipt: async (hash) => {
+      receiptHashes.push(hash);
+      return receipt;
+    },
+  });
+
+  const delayedSettlement = core.settle(paymentPayload, requirements);
+  await firstSimulationStarted.promise;
+  const interleavedSettlement = await core.settle(paymentPayload, requirements);
+  assert.equal(interleavedSettlement.errorReason, 'settlement_pending');
+  assert.equal(interleavedSettlement.transaction, transaction);
+  assert.equal(broadcasts, 1);
+
+  firstSimulation.resolve('0x');
+  const resumedSettlement = await delayedSettlement;
+  assert.equal(resumedSettlement.errorReason, 'settlement_pending');
+  assert.equal(resumedSettlement.transaction, transaction);
+  assert.deepEqual(receiptHashes, [transaction]);
+  assert.equal(broadcasts, 1);
+
+  receipt = { status: 1 };
+  const reconciled = await core.settle(paymentPayload, requirements);
+  assert.equal(reconciled.success, true);
+  assert.equal(reconciled.transaction, transaction);
+  assert.deepEqual(receiptHashes, [transaction, transaction]);
+  assert.equal(broadcasts, 1);
+});
+
 test('simulates the signed transfer from the facilitator context', async () => {
   const { core, paymentPayload, requirements, simulations } = await fixture();
   await core.verify(paymentPayload, requirements);

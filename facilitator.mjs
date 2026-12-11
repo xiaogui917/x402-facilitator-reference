@@ -337,7 +337,13 @@ export class FacilitatorCore {
 
     const verification = await this.verify(paymentPayload, paymentRequirements);
     reservation = this.reservations.get(nonceKey);
-    if (!reservation || reservation.settling) {
+    if (!reservation) {
+      fail('settlement_in_progress', 'This authorization is already being settled.');
+    }
+    if (reservation.pendingTransaction) {
+      return this.reconcilePendingSettlement(nonceKey, authorization, requirements, reservation);
+    }
+    if (reservation.settling) {
       fail('settlement_in_progress', 'This authorization is already being settled.');
     }
     reservation.settling = true;
