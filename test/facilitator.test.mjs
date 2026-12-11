@@ -116,7 +116,7 @@ test('rejects an expired authorization window', async () => {
 });
 
 test('rejects a not-yet-valid authorization window', async () => {
-  const { core, paymentPayload, requirements } = await fixture({ validAfter: 1_000 });
+  const { core, paymentPayload, requirements } = await fixture({ validAfter: 1_001 });
   await assert.rejects(core.verify(paymentPayload, requirements), { code: 'authorization_expired' });
 });
 
@@ -333,6 +333,42 @@ test('concurrent settlement requests broadcast at most once', async () => {
   assert.equal(concurrentSettlement.success, false);
   assert.equal(concurrentSettlement.errorReason, 'settlement_pending');
   assert.equal(broadcasts, 1);
+  finishReceipt({ status: 1 });
+  assert.equal((await firstSettlement).success, true);
+  assert.equal(broadcasts, 1);
+});
+
+test('concurrent settlement before the broadcast hash is available cannot start a second broadcast', async () => {
+  let broadcasts = 0;
+  let markSigningStarted;
+  let releaseTransactionResponse;
+  let markWaitStarted;
+  let finishReceipt;
+  const signingStarted = new Promise((resolve) => { markSigningStarted = resolve; });
+  const transactionResponsePending = new Promise((resolve) => { releaseTransactionResponse = resolve; });
+  const waitStarted = new Promise((resolve) => { markWaitStarted = resolve; });
+  const receiptPending = new Promise((resolve) => { finishReceipt = resolve; });
+  const signingToken = {
+    transferWithAuthorization: async () => {
+      broadcasts += 1;
+      markSigningStarted();
+      await transactionResponsePending;
+      return {
+        hash: `0x${'cd'.repeat(32)}`,
+        wait: async () => {
+          markWaitStarted();
+          return receiptPending;
+        },
+      };
+    },
+  };
+  const { core, paymentPayload, requirements } = await fixture({ signingToken });
+  const firstSettlement = core.settle(paymentPayload, requirements);
+  await signingStarted;
+  await assert.rejects(core.settle(paymentPayload, requirements), { code: 'settlement_in_progress' });
+  assert.equal(broadcasts, 1);
+  releaseTransactionResponse();
+  await waitStarted;
   finishReceipt({ status: 1 });
   assert.equal((await firstSettlement).success, true);
   assert.equal(broadcasts, 1);

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { Wallet } from 'ethers';
-import { BASE_SEPOLIA_USDC, createFacilitatorServer } from '../facilitator.mjs';
+import { BASE_SEPOLIA_USDC, PaymentError, createFacilitatorServer } from '../facilitator.mjs';
 import { createPaymentRequirements, createResourceServer } from '../resource-server.mjs';
 
 async function withServer(server, run) {
@@ -62,6 +62,47 @@ test('POST /verify rejects missing or inconsistent facilitator version envelopes
     }
   });
   assert.equal(calls, 0);
+});
+
+test('POST /verify rejects a null outer JSON envelope as a client error', async () => {
+  const server = createFacilitatorServer({ verify: async () => assert.fail('verify must not run') });
+  await withServer(server, async (baseUrl) => {
+    const response = await fetch(`${baseUrl}/verify`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: 'null',
+    });
+    const result = await response.json();
+    assert.equal(response.status, 400);
+    assert.equal(result.isValid, false);
+    assert.equal(result.invalidReason, 'invalid_payment');
+  });
+});
+
+test('POST /settle returns the v1 settlement error fields', async () => {
+  const server = createFacilitatorServer({
+    verify: async () => ({ isValid: false }),
+    settle: async () => { throw new PaymentError('replayed_nonce', 'Nonce already used.'); },
+  });
+  await withServer(server, async (baseUrl) => {
+    const response = await fetch(`${baseUrl}/settle`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        x402Version: 1,
+        paymentPayload: { x402Version: 1 },
+        paymentRequirements: {},
+      }),
+    });
+    const result = await response.json();
+    assert.equal(response.status, 400);
+    assert.equal(result.success, false);
+    assert.equal(result.errorReason, 'replayed_nonce');
+    assert.equal(result.errorMessage, 'Nonce already used.');
+    assert.equal(result.transaction, '');
+    assert.equal(result.network, 'base-sepolia');
+    assert.equal('error' in result, false);
+  });
 });
 
 test('resource server refuses to advertise x402 v2 without implementing it', () => {
