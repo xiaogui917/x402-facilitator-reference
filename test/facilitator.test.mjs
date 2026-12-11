@@ -21,6 +21,7 @@ const AUTHORIZATION_TYPES = {
 
 async function fixture({
   used = false,
+  balance = 1_000_000n,
   validBefore = 2_000,
   to,
   chainId = BASE_SEPOLIA_CHAIN_ID,
@@ -57,8 +58,15 @@ async function fixture({
   );
   const paymentPayload = { payload: { authorization, signature } };
   const token = {
-    authorizationState: async () => used,
-    balanceOf: async () => 1_000_000n,
+    state: { used, balance, stateReads: 0, balanceReads: 0 },
+    authorizationState: async () => {
+      token.state.stateReads += 1;
+      return token.state.used;
+    },
+    balanceOf: async () => {
+      token.state.balanceReads += 1;
+      return token.state.balance;
+    },
   };
   const core = new FacilitatorCore({
     provider: { getNetwork: async () => ({ chainId: providerChainId }) },
@@ -67,7 +75,7 @@ async function fixture({
     chainId,
     now: () => 1_000,
   });
-  return { core, paymentPayload, requirements };
+  return { core, paymentPayload, requirements, token };
 }
 
 test('rejects a bad EIP-712 signature', async () => {
@@ -121,4 +129,20 @@ test('accepts a valid Base Sepolia authorization', async () => {
   const result = await core.verify(paymentPayload, requirements);
   assert.equal(result.isValid, true);
   assert.equal(result.amount, '1000');
+});
+
+test('rechecks chain nonce state after an initial successful verification', async () => {
+  const { core, paymentPayload, requirements, token } = await fixture();
+  await core.verify(paymentPayload, requirements);
+  token.state.used = true;
+  await assert.rejects(core.verify(paymentPayload, requirements), { code: 'replayed_nonce' });
+  assert.equal(token.state.stateReads, 2);
+});
+
+test('rechecks payer balance after an initial successful verification', async () => {
+  const { core, paymentPayload, requirements, token } = await fixture();
+  await core.verify(paymentPayload, requirements);
+  token.state.balance = 0n;
+  await assert.rejects(core.verify(paymentPayload, requirements), { code: 'insufficient_balance' });
+  assert.equal(token.state.balanceReads, 2);
 });

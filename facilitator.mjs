@@ -257,12 +257,12 @@ export class FacilitatorCore {
       if (existing.digest !== digest) {
         fail('replayed_nonce', 'This authorization nonce is already reserved for another payment.');
       }
-      await existing.check;
-      return { isValid: true, payer: authorization.from, amount: authorization.value.toString() };
     }
 
-    const reservation = { digest, settling: false };
-    reservation.check = (async () => {
+    const reservation = existing ?? { digest, settling: false };
+    if (!existing) this.reservations.set(nonceKey, reservation);
+
+    try {
       const [alreadyUsed, balance] = await Promise.all([
         this.token.authorizationState(authorization.from, authorization.nonce),
         this.token.balanceOf(authorization.from),
@@ -273,13 +273,10 @@ export class FacilitatorCore {
       if (BigInt(balance) < authorization.value) {
         fail('insufficient_balance', 'The payer does not hold enough USDC for this authorization.');
       }
-    })();
-    this.reservations.set(nonceKey, reservation);
-
-    try {
-      await reservation.check;
     } catch (error) {
-      this.reservations.delete(nonceKey);
+      if (!existing && this.reservations.get(nonceKey) === reservation) {
+        this.reservations.delete(nonceKey);
+      }
       throw error;
     }
 
