@@ -93,7 +93,18 @@ export function createResourceServer({
   const basePaymentRequirements = createPaymentRequirements({ payTo, amount, x402Version });
 
   return createServer(async (request, response) => {
-    const url = new URL(request.url, 'http://localhost');
+    let url;
+    let resourceUrl;
+    try {
+      url = new URL(request.url, 'http://localhost');
+      resourceUrl = new URL(request.url, `http://${request.headers.host ?? 'localhost'}`).href;
+    } catch {
+      return sendJson(response, 400, {
+        error: 'invalid_request_url',
+        message: 'Request URL or Host header is invalid.',
+      });
+    }
+
     if (request.method === 'GET' && url.pathname === '/paid') {
       let paymentPayload;
       try {
@@ -104,7 +115,7 @@ export function createResourceServer({
 
       const paymentRequirements = {
         ...basePaymentRequirements,
-        resource: new URL(request.url, `http://${request.headers.host ?? 'localhost'}`).href,
+        resource: resourceUrl,
       };
 
       if (!paymentPayload) {

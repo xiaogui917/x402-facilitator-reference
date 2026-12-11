@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createServer } from 'node:http';
+import { spawn } from 'node:child_process';
+import { createServer, request as httpRequest } from 'node:http';
 import { Wallet } from 'ethers';
 import { BASE_SEPOLIA_USDC, PaymentError, createFacilitatorServer } from '../facilitator.mjs';
 import { createPaymentRequirements, createResourceServer } from '../resource-server.mjs';
@@ -25,6 +26,25 @@ async function readBody(request) {
   return JSON.parse(input);
 }
 
+function rawGet(port, hostHeader) {
+  return new Promise((resolve, reject) => {
+    const request = httpRequest({
+      hostname: '127.0.0.1',
+      port,
+      path: '/paid',
+      headers: { host: hostHeader },
+      agent: false,
+    }, (response) => {
+      let body = '';
+      response.setEncoding('utf8');
+      response.on('data', (chunk) => { body += chunk; });
+      response.on('end', () => resolve({ status: response.statusCode, body: JSON.parse(body) }));
+    });
+    request.on('error', reject);
+    request.end();
+  });
+}
+
 test('GET /supported advertises only the implemented v1 exact Base Sepolia kind', async () => {
   const core = { verify() {}, settle() {} };
   const server = createFacilitatorServer(core);
@@ -37,6 +57,55 @@ test('GET /supported advertises only the implemented v1 exact Base Sepolia kind'
     assert.equal('extensions' in body, false);
     assert.equal('signers' in body, false);
   });
+});
+
+test('malformed Host returns 400 and the resource-server process serves a subsequent request', async () => {
+  const resourceServerUrl = new URL('../resource-server.mjs', import.meta.url).href;
+  const source = `
+    import { createResourceServer } from ${JSON.stringify(resourceServerUrl)};
+    const server = createResourceServer({ payTo: '0x0000000000000000000000000000000000000001' });
+    server.listen(0, '127.0.0.1', () => console.log(JSON.stringify({ port: server.address().port })));
+  `;
+  const child = spawn(process.execPath, ['--input-type=module', '-e', source], {
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let stdout = '';
+  let stderr = '';
+  child.stdout.setEncoding('utf8');
+  child.stderr.setEncoding('utf8');
+  child.stdout.on('data', (chunk) => { stdout += chunk; });
+  child.stderr.on('data', (chunk) => { stderr += chunk; });
+
+  try {
+    const { port } = await new Promise((resolve, reject) => {
+      child.stdout.on('data', () => {
+        const line = stdout.split('\n')[0];
+        try {
+          resolve(JSON.parse(line));
+        } catch {}
+      });
+      child.once('error', reject);
+      child.once('exit', (code) => reject(new Error(`resource-server child exited ${code}: ${stderr}`)));
+    });
+
+    const malformed = await rawGet(port, '[');
+    assert.equal(malformed.status, 400);
+    assert.deepEqual(malformed.body, {
+      error: 'invalid_request_url',
+      message: 'Request URL or Host header is invalid.',
+    });
+    assert.equal(child.exitCode, null);
+
+    const normal = await fetch(`http://127.0.0.1:${port}/health`);
+    assert.equal(normal.status, 200);
+    assert.deepEqual(await normal.json(), { ok: true });
+    assert.equal(child.exitCode, null);
+  } finally {
+    if (child.exitCode === null) {
+      child.kill('SIGTERM');
+      await new Promise((resolve) => child.once('exit', resolve));
+    }
+  }
 });
 
 test('POST /verify rejects missing or inconsistent facilitator version envelopes', async () => {
