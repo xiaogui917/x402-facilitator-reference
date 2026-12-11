@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
 import {
   Contract,
+  Interface,
   JsonRpcProvider,
   Signature,
   Wallet,
@@ -22,6 +23,7 @@ const TOKEN_ABI = [
   'function balanceOf(address account) view returns (uint256)',
   'function transferWithAuthorization(address from, address to, uint256 value, uint256 validAfter, uint256 validBefore, bytes32 nonce, uint8 v, bytes32 r, bytes32 s)',
 ];
+const tokenInterface = new Interface(TOKEN_ABI);
 const DOMAIN_ABI = [
   'function name() view returns (string)',
   'function version() view returns (string)',
@@ -273,11 +275,31 @@ export class FacilitatorCore {
       if (BigInt(balance) < authorization.value) {
         fail('insufficient_balance', 'The payer does not hold enough USDC for this authorization.');
       }
+      const { v, r, s } = Signature.from(signature);
+      const facilitatorAddress = getAddress(
+        typeof this.signer.getAddress === 'function' ? await this.signer.getAddress() : this.signer.address,
+      );
+      await this.provider.call({
+        to: requirements.asset,
+        from: facilitatorAddress,
+        data: tokenInterface.encodeFunctionData('transferWithAuthorization', [
+          authorization.from,
+          authorization.to,
+          authorization.value,
+          authorization.validAfter,
+          authorization.validBefore,
+          authorization.nonce,
+          v,
+          r,
+          s,
+        ]),
+      });
     } catch (error) {
       if (!existing && this.reservations.get(nonceKey) === reservation) {
         this.reservations.delete(nonceKey);
       }
-      throw error;
+      if (error instanceof PaymentError) throw error;
+      fail('simulation_failed', 'The USDC transferWithAuthorization simulation reverted or failed.');
     }
 
     return { isValid: true, payer: authorization.from, amount: authorization.value.toString() };

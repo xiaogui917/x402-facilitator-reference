@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Wallet, hexlify, randomBytes } from 'ethers';
+import { Interface, Wallet, hexlify, randomBytes } from 'ethers';
 import {
   BASE_SEPOLIA_CHAIN_ID,
   BASE_SEPOLIA_USDC,
@@ -28,6 +28,7 @@ async function fixture({
   providerChainId = BASE_SEPOLIA_CHAIN_ID,
   signingToken,
   getReceipt = async () => null,
+  simulate = async () => '0x',
 } = {}) {
   const payer = Wallet.createRandom();
   const payTo = Wallet.createRandom().address;
@@ -70,9 +71,14 @@ async function fixture({
       return token.state.balance;
     },
   };
+  const simulations = [];
   const provider = {
     getNetwork: async () => ({ chainId: providerChainId }),
     getTransactionReceipt: getReceipt,
+    call: async (transaction) => {
+      simulations.push(transaction);
+      return simulate(transaction);
+    },
   };
   const core = new FacilitatorCore({
     provider,
@@ -82,7 +88,7 @@ async function fixture({
     chainId,
     now: () => 1_000,
   });
-  return { core, paymentPayload, requirements, token, provider };
+  return { core, paymentPayload, requirements, token, provider, simulations };
 }
 
 test('rejects a bad EIP-712 signature', async () => {
@@ -152,6 +158,30 @@ test('rechecks payer balance after an initial successful verification', async ()
   token.state.balance = 0n;
   await assert.rejects(core.verify(paymentPayload, requirements), { code: 'insufficient_balance' });
   assert.equal(token.state.balanceReads, 2);
+});
+
+test('simulates the signed transfer from the facilitator context', async () => {
+  const { core, paymentPayload, requirements, simulations } = await fixture();
+  await core.verify(paymentPayload, requirements);
+  assert.equal(simulations.length, 1);
+  assert.equal(simulations[0].to, BASE_SEPOLIA_USDC);
+  assert.equal(simulations[0].from, core.signer.address);
+  const transfer = new Interface([
+    'function transferWithAuthorization(address from,address to,uint256 value,uint256 validAfter,uint256 validBefore,bytes32 nonce,uint8 v,bytes32 r,bytes32 s)',
+  ]).parseTransaction({ data: simulations[0].data });
+  assert.equal(transfer.name, 'transferWithAuthorization');
+  assert.equal(transfer.args.from, paymentPayload.payload.authorization.from);
+  assert.equal(transfer.args.to, paymentPayload.payload.authorization.to);
+  assert.equal(transfer.args.value, 1000n);
+  assert.equal(transfer.args.nonce, paymentPayload.payload.authorization.nonce);
+});
+
+test('rejects verification when transfer simulation reverts', async () => {
+  const { core, paymentPayload, requirements, simulations } = await fixture({
+    simulate: async () => { throw new Error('execution reverted: blacklisted'); },
+  });
+  await assert.rejects(core.verify(paymentPayload, requirements), { code: 'simulation_failed' });
+  assert.equal(simulations.length, 1);
 });
 
 test('keeps a timed-out broadcast pending and reconciles its receipt without rebroadcasting', async () => {
