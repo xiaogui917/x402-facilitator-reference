@@ -26,6 +26,8 @@ async function fixture({
   to,
   chainId = BASE_SEPOLIA_CHAIN_ID,
   providerChainId = BASE_SEPOLIA_CHAIN_ID,
+  signingToken,
+  getReceipt = async () => null,
 } = {}) {
   const payer = Wallet.createRandom();
   const payTo = Wallet.createRandom().address;
@@ -68,14 +70,19 @@ async function fixture({
       return token.state.balance;
     },
   };
+  const provider = {
+    getNetwork: async () => ({ chainId: providerChainId }),
+    getTransactionReceipt: getReceipt,
+  };
   const core = new FacilitatorCore({
-    provider: { getNetwork: async () => ({ chainId: providerChainId }) },
+    provider,
     signer: facilitator,
     token,
+    signingToken,
     chainId,
     now: () => 1_000,
   });
-  return { core, paymentPayload, requirements, token };
+  return { core, paymentPayload, requirements, token, provider };
 }
 
 test('rejects a bad EIP-712 signature', async () => {
@@ -145,4 +152,72 @@ test('rechecks payer balance after an initial successful verification', async ()
   token.state.balance = 0n;
   await assert.rejects(core.verify(paymentPayload, requirements), { code: 'insufficient_balance' });
   assert.equal(token.state.balanceReads, 2);
+});
+
+test('keeps a timed-out broadcast pending and reconciles its receipt without rebroadcasting', async () => {
+  const transaction = `0x${'12'.repeat(32)}`;
+  let receipt = null;
+  let broadcasts = 0;
+  const signingToken = {
+    transferWithAuthorization: async () => {
+      broadcasts += 1;
+      return {
+        hash: transaction,
+        wait: async () => {
+          const error = new Error('wait for transaction timeout');
+          error.code = 'TIMEOUT';
+          throw error;
+        },
+      };
+    },
+  };
+  const { core, paymentPayload, requirements, provider } = await fixture({
+    signingToken,
+    getReceipt: async (hash) => {
+      assert.equal(hash, transaction);
+      return receipt;
+    },
+  });
+
+  const first = await core.settle(paymentPayload, requirements);
+  assert.deepEqual(
+    { success: first.success, errorReason: first.errorReason, transaction: first.transaction },
+    { success: false, errorReason: 'settlement_pending', transaction },
+  );
+  assert.equal(broadcasts, 1);
+  assert.equal((await core.settle(paymentPayload, requirements)).errorReason, 'settlement_pending');
+  assert.equal(broadcasts, 1);
+
+  receipt = { status: 1 };
+  const reconciled = await core.settle(paymentPayload, requirements);
+  assert.equal(reconciled.success, true);
+  assert.equal(reconciled.transaction, transaction);
+  assert.equal(broadcasts, 1);
+  await assert.rejects(core.settle(paymentPayload, requirements), { code: 'replayed_nonce' });
+  assert.equal(typeof provider.getTransactionReceipt, 'function');
+});
+
+test('keeps a broadcast pending when receipt lookup fails and never retries the transfer', async () => {
+  const transaction = `0x${'34'.repeat(32)}`;
+  let broadcasts = 0;
+  const signingToken = {
+    transferWithAuthorization: async () => {
+      broadcasts += 1;
+      return {
+        hash: transaction,
+        wait: async () => { throw new Error('RPC connection lost while waiting'); },
+      };
+    },
+  };
+  const { core, paymentPayload, requirements } = await fixture({
+    signingToken,
+    getReceipt: async () => { throw new Error('receipt RPC unavailable'); },
+  });
+
+  const result = await core.settle(paymentPayload, requirements);
+  assert.equal(result.errorReason, 'settlement_pending');
+  const retry = await core.settle(paymentPayload, requirements);
+  assert.equal(retry.transaction, transaction);
+  assert.equal(retry.errorReason, 'settlement_pending');
+  assert.equal(broadcasts, 1);
 });

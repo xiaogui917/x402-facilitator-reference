@@ -180,7 +180,7 @@ function paymentDigest(authorization, signature, requirements) {
 }
 
 export class FacilitatorCore {
-  constructor({ provider, signer, token, domain = USDC_DOMAIN, chainId = BASE_SEPOLIA_CHAIN_ID, now = () => Math.floor(Date.now() / 1000) }) {
+  constructor({ provider, signer, token, signingToken, domain = USDC_DOMAIN, chainId = BASE_SEPOLIA_CHAIN_ID, now = () => Math.floor(Date.now() / 1000) }) {
     assertSupportedChainId(chainId);
     if (!provider || !signer) {
       throw new TypeError('provider and signer are required');
@@ -190,7 +190,7 @@ export class FacilitatorCore {
     this.chainId = BigInt(chainId);
     this.domain = domain;
     this.token = token ?? new Contract(BASE_SEPOLIA_USDC, TOKEN_ABI, provider);
-    this.signingToken = new Contract(BASE_SEPOLIA_USDC, TOKEN_ABI, signer);
+    this.signingToken = signingToken ?? new Contract(BASE_SEPOLIA_USDC, TOKEN_ABI, signer);
     this.now = now;
     this.reservations = new Map();
     this.usedNonces = new Set();
@@ -284,19 +284,33 @@ export class FacilitatorCore {
   }
 
   async settle(paymentPayload, paymentRequirements) {
-    const verification = await this.verify(paymentPayload, paymentRequirements);
     const requirements = normalizeRequirements(paymentRequirements);
     const { authorization, signature } = normalizePayload(paymentPayload);
     const nonceKey = `${authorization.from.toLowerCase()}:${authorization.nonce.toLowerCase()}`;
-    const reservation = this.reservations.get(nonceKey);
+    const digest = paymentDigest(authorization, signature, requirements);
+    let reservation = this.reservations.get(nonceKey);
+
+    if (reservation && reservation.digest !== digest) {
+      fail('replayed_nonce', 'This authorization nonce is already reserved for another payment.');
+    }
+    if (reservation?.pendingTransaction) {
+      if (reservation.settling) {
+        return this.pendingSettlement(authorization, reservation.pendingTransaction);
+      }
+      return this.reconcilePendingSettlement(nonceKey, authorization, requirements, reservation);
+    }
+
+    const verification = await this.verify(paymentPayload, paymentRequirements);
+    reservation = this.reservations.get(nonceKey);
     if (!reservation || reservation.settling) {
       fail('settlement_in_progress', 'This authorization is already being settled.');
     }
     reservation.settling = true;
 
+    let tx;
     try {
       const { v, r, s } = Signature.from(signature);
-      const tx = await this.signingToken.transferWithAuthorization(
+      tx = await this.signingToken.transferWithAuthorization(
         authorization.from,
         authorization.to,
         authorization.value,
@@ -307,8 +321,13 @@ export class FacilitatorCore {
         r,
         s,
       );
+      reservation.pendingTransaction = tx.hash;
       const receipt = await tx.wait(1, 90_000);
-      if (!receipt || receipt.status !== 1) {
+      if (!receipt) {
+        return this.pendingSettlement(authorization, tx.hash);
+      }
+      if (receipt.status !== 1) {
+        this.reservations.delete(nonceKey);
         fail('settlement_failed', 'The transferWithAuthorization transaction did not confirm successfully.');
       }
       this.usedNonces.add(nonceKey);
@@ -321,11 +340,61 @@ export class FacilitatorCore {
         amount: authorization.value.toString(),
       };
     } catch (error) {
-      if (error?.code === 'TIMEOUT' && error?.transactionHash) {
-        fail('settlement_pending', `Transaction ${error.transactionHash} was broadcast but is not confirmed yet.`);
+      if (error?.code === 'settlement_failed') throw error;
+      const transactionHash = tx?.hash ?? error?.transactionHash;
+      if (transactionHash) {
+        reservation.pendingTransaction = transactionHash;
+        return this.pendingSettlement(authorization, transactionHash);
       }
       this.reservations.delete(nonceKey);
       throw error;
+    } finally {
+      if (this.reservations.get(nonceKey) === reservation) reservation.settling = false;
+    }
+  }
+
+  pendingSettlement(authorization, transaction) {
+    return {
+      success: false,
+      errorReason: 'settlement_pending',
+      errorMessage: `Transaction ${transaction} was broadcast but is not confirmed yet.`,
+      transaction,
+      network: BASE_SEPOLIA_NETWORK,
+      payer: authorization.from,
+      amount: authorization.value.toString(),
+    };
+  }
+
+  async reconcilePendingSettlement(nonceKey, authorization, requirements, reservation) {
+    if (reservation.settling) {
+      return this.pendingSettlement(authorization, reservation.pendingTransaction);
+    }
+    reservation.settling = true;
+    try {
+      let receipt;
+      try {
+        receipt = await this.provider.getTransactionReceipt(reservation.pendingTransaction);
+      } catch {
+        return this.pendingSettlement(authorization, reservation.pendingTransaction);
+      }
+      if (!receipt) {
+        return this.pendingSettlement(authorization, reservation.pendingTransaction);
+      }
+      if (receipt.status !== 1) {
+        this.reservations.delete(nonceKey);
+        fail('settlement_failed', 'The transferWithAuthorization transaction did not confirm successfully.');
+      }
+      this.usedNonces.add(nonceKey);
+      this.reservations.delete(nonceKey);
+      return {
+        success: true,
+        transaction: reservation.pendingTransaction,
+        network: requirements.network,
+        payer: authorization.from,
+        amount: authorization.value.toString(),
+      };
+    } finally {
+      if (this.reservations.get(nonceKey) === reservation) reservation.settling = false;
     }
   }
 }
