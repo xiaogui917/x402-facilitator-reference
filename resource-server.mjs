@@ -1,4 +1,5 @@
 import { createServer } from 'node:http';
+import { isAddress } from 'ethers';
 import { BASE_SEPOLIA_NETWORK, BASE_SEPOLIA_USDC } from './facilitator.mjs';
 
 const LEGACY_NETWORK = 'base-sepolia';
@@ -65,6 +66,28 @@ async function postJson(url, body) {
   return result;
 }
 
+function assertSuccessfulSettlement(settlement, verification, requirements) {
+  const invalid = (message, code = 'invalid_settlement_response') => {
+    const error = new Error(message);
+    error.status = 502;
+    error.body = { error: settlement?.errorReason ?? code, message };
+    throw error;
+  };
+
+  if (!settlement || settlement.success !== true) {
+    invalid(settlement?.errorMessage ?? 'Facilitator did not confirm settlement.', settlement?.errorReason);
+  }
+  if (typeof settlement.transaction !== 'string' || !/^0x[0-9a-fA-F]{64}$/.test(settlement.transaction)) {
+    invalid('Facilitator settlement response has no valid transaction hash.');
+  }
+  if (settlement.network !== requirements.network) {
+    invalid('Facilitator settlement network does not match the payment requirements.');
+  }
+  if (!isAddress(settlement.payer) || settlement.payer !== verification.payer) {
+    invalid('Facilitator settlement payer does not match the verified payer.');
+  }
+}
+
 export function createResourceServer({
   payTo,
   amount = process.env.PAID_AMOUNT ?? '1000',
@@ -102,6 +125,7 @@ export function createResourceServer({
         onPaymentStep?.({ step: 'verify', result: verification });
         const settlement = await postJson(`${facilitatorUrl}/settle`, facilitatorBody);
         onPaymentStep?.({ step: 'settle', result: settlement });
+        assertSuccessfulSettlement(settlement, verification, paymentRequirements);
         return sendJson(response, 200, { data: 'paid resource', payer: settlement.payer }, {
           'payment-response': encodeHeader(settlement),
         });
