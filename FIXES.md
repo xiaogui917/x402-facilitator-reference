@@ -18,3 +18,17 @@
 - Application and test modules passed `node --check`.
 
 Nothing was submitted to BasedAgents.
+
+## Round-2 Re-Audit Fixes
+
+9. Reservation cleanup now preserves a reservation claimed by an active settlement or carrying a pending transaction hash. Regression tests cover verifier failure both before the broadcast hash is available and after it is retained; retries reconcile the original hash without another broadcast. Commit: `c8b280a`.
+10. Resource request URL and Host authority parsing now returns a controlled HTTP 400 for malformed input. An isolated child-process regression confirms the process survives and serves a subsequent `/health` request. Commit: `ab38035`.
+11. Facilitator `/verify` and `/settle` failure responses now include the required v1 `payer`; a valid authorization address is canonicalized, and an empty string is used when malformed input provides no usable address. Ordinary settlement rejection is returned by the resource server as v1 HTTP 402 with `X-PAYMENT-RESPONSE`. The retained `settlement_pending` extension (facilitator HTTP 200 with `success:false` and a transaction hash, resource HTTP 502 without `X-PAYMENT-RESPONSE`), custom error fields/codes, and other upstream 502 behavior are documented in README and `spec_deviations.md`. Complete response-shape and transport regressions were added. Commit: `03fbaf2`.
+
+### Round-2 Verification
+
+- `npm test`: 45 passed, 0 failed; all 38 pre-existing tests remain passing (Node.js v22.21.0).
+- `npm run demo`: fresh Base Sepolia settlement succeeded for 1,000 atomic USDC. Transaction `0x9cf2fc62c07d8d9766f7932d143c0ef1416294d51c268d8200aba92453510250`, block `70203303`, receipt status `0x1`.
+- Independent read-only RPC checks confirmed the transaction calldata and matching `AuthorizationUsed` and `Transfer` events.
+- JavaScript syntax checks passed; `npm audit --omit=dev` reported 0 vulnerabilities.
+- Nothing was submitted to BasedAgents.

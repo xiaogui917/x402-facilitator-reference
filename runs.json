@@ -9,24 +9,30 @@
     "name": "unit and HTTP tests",
     "command": "npm test",
     "exit_code": 0,
-    "output": "38 tests passed; 0 failed (Node.js v22.21.0)."
+    "output": "45 tests passed; 0 failed (Node.js v22.21.0)."
   },
   {
     "name": "Base Sepolia demo",
     "command": "npm run demo",
     "exit_code": 0,
-    "output": "GET /paid -> 402 Payment Required\nPaymentRequirements: {\"scheme\":\"exact\",\"network\":\"base-sepolia\",\"maxAmountRequired\":\"1000\",\"asset\":\"0x036CbD53842c5426634e7929541eC2318f3dCF7e\",\"payTo\":\"0x6576513A5B66E4Bce39856BCc80a3Bc51F48930B\",\"resource\":\"http://127.0.0.1:37517/paid\",\"description\":\"Paid resource\",\"mimeType\":\"application/json\",\"outputSchema\":null,\"maxTimeoutSeconds\":60,\"extra\":{\"name\":\"USDC\",\"version\":\"2\"}}\nEIP-712 authorization signed: from=0xDFbdEAB67E4adAeadb8C362570740ab7060C99b0, to=0x6576513A5B66E4Bce39856BCc80a3Bc51F48930B, value=1000 atomic USDC, nonce=0x9030c3dbcb1b61ff2741c5e19db6142940dd73dc039a8abbd91314b1a01d83f6\nPOST /verify -> isValid=true payer=0xDFbdEAB67E4adAeadb8C362570740ab7060C99b0 amount=1000\nPOST /settle -> success=true network=base-sepolia transaction=0x560b87210518f6e5dd1f1c74677e9955a068336fe7131bb98d685b8b4dd76a57\nGET /paid with X-PAYMENT -> 200\nResponse: {\"data\":\"paid resource\",\"payer\":\"0xDFbdEAB67E4adAeadb8C362570740ab7060C99b0\"}\nX-PAYMENT-RESPONSE: {\"success\":true,\"transaction\":\"0x560b87210518f6e5dd1f1c74677e9955a068336fe7131bb98d685b8b4dd76a57\",\"network\":\"base-sepolia\",\"payer\":\"0xDFbdEAB67E4adAeadb8C362570740ab7060C99b0\",\"amount\":\"1000\"}"
+    "output": "GET /paid -> 402 Payment Required\nPaymentRequirements: {\"scheme\":\"exact\",\"network\":\"base-sepolia\",\"maxAmountRequired\":\"1000\",\"asset\":\"0x036CbD53842c5426634e7929541eC2318f3dCF7e\",\"payTo\":\"0x0a26A66b039Dc42c173D5364BAeC3f61F961Cbc5\",\"resource\":\"http://127.0.0.1:46793/paid\",\"description\":\"Paid resource\",\"mimeType\":\"application/json\",\"outputSchema\":null,\"maxTimeoutSeconds\":60,\"extra\":{\"name\":\"USDC\",\"version\":\"2\"}}\nEIP-712 authorization signed: from=0xDFbdEAB67E4adAeadb8C362570740ab7060C99b0, to=0x0a26A66b039Dc42c173D5364BAeC3f61F961Cbc5, value=1000 atomic USDC, nonce=0x63b06e135ccf164c15325864e75365a54b7ac17a2361b9091466ade628c38c2c\nPOST /verify -> isValid=true payer=0xDFbdEAB67E4adAeadb8C362570740ab7060C99b0 amount=1000\nPOST /settle -> success=true network=base-sepolia transaction=0x9cf2fc62c07d8d9766f7932d143c0ef1416294d51c268d8200aba92453510250\nGET /paid with X-PAYMENT -> 200\nResponse: {\"data\":\"paid resource\",\"payer\":\"0xDFbdEAB67E4adAeadb8C362570740ab7060C99b0\"}\nPAYMENT-RESPONSE: {\"success\":true,\"transaction\":\"0x9cf2fc62c07d8d9766f7932d143c0ef1416294d51c268d8200aba92453510250\",\"network\":\"base-sepolia\",\"payer\":\"0xDFbdEAB67E4adAeadb8C362570740ab7060C99b0\",\"amount\":\"1000\"}"
   },
   {
     "name": "JavaScript syntax checks",
     "command": "for file in facilitator.mjs resource-server.mjs demo-client.mjs test/*.mjs; do node --check \"$file\" || exit; done",
     "exit_code": 0,
-    "output": "All application and test modules passed node --check."
+    "output": "All application and test modules passed node --check (Node.js v22.21.0)."
   },
   {
     "name": "production dependency audit",
     "command": "npm audit --omit=dev",
     "exit_code": 0,
     "output": "found 0 vulnerabilities"
+  },
+  {
+    "name": "independent Base Sepolia settlement verification",
+    "command": "node --input-type=module -e 'import { JsonRpcProvider, Interface } from \"ethers\"; const hash = \"0x9cf2fc62c07d8d9766f7932d143c0ef1416294d51c268d8200aba92453510250\"; const token = \"0x036CbD53842c5426634e7929541eC2318f3dCF7e\"; const provider = new JsonRpcProvider(\"https://sepolia.base.org\", 84532); const iface = new Interface([\"function transferWithAuthorization(address from,address to,uint256 value,uint256 validAfter,uint256 validBefore,bytes32 nonce,uint8 v,bytes32 r,bytes32 s)\", \"event AuthorizationUsed(address indexed authorizer, bytes32 indexed nonce)\", \"event Transfer(address indexed from,address indexed to,uint256 value)\"]); const [network, tx, receipt] = await Promise.all([provider.getNetwork(), provider.getTransaction(hash), provider.getTransactionReceipt(hash)]); if (!tx || !receipt || receipt.status !== 1 || network.chainId !== 84532n) throw new Error(\"transaction, successful receipt, or expected chain missing\"); const call = iface.parseTransaction({data: tx.data}); const events = receipt.logs.filter(log => log.address.toLowerCase() === token.toLowerCase()).map(log => iface.parseLog(log)).filter(Boolean).map(event => event.name); if (call.name !== \"transferWithAuthorization\" || call.args.value !== 1000n || !events.includes(\"AuthorizationUsed\") || !events.includes(\"Transfer\")) throw new Error(\"transaction calldata/events did not match expected payment\"); console.log(JSON.stringify({chainId: String(network.chainId), blockNumber: receipt.blockNumber, status: receipt.status, method: call.name, payer: call.args.from, recipient: call.args.to, amount: String(call.args.value), nonce: call.args.nonce, events})); await provider.destroy();'",
+    "exit_code": 0,
+    "output": "Chain 84532; transaction 0x9cf2fc62c07d8d9766f7932d143c0ef1416294d51c268d8200aba92453510250; block 70203303; receipt status 1; transferWithAuthorization from 0xDFbdEAB67E4adAeadb8C362570740ab7060C99b0 to 0x0a26A66b039Dc42c173D5364BAeC3f61F961Cbc5 for 1000 atomic USDC; matching AuthorizationUsed and Transfer events."
   }
 ]
