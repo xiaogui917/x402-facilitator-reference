@@ -1,0 +1,20 @@
+{
+  "name": "basedagents-x402-facilitator-reference",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "A small x402 exact EVM facilitator reference for Base Sepolia.",
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "demo": "node demo-client.mjs"
+  },
+  "engines": {
+    "node": ">=22 <23"
+  },
+  "dependencies": {
+    "ethers": "6.17.0"
+  },
+  "overrides": {
+    "ws": "8.23.2"
+  }
+}

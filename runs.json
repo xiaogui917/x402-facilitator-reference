@@ -1,0 +1,32 @@
+[
+  {
+    "name": "runtime versions",
+    "command": "/home/hatch/.local/node-v22.21.0-linux-x64/bin/node --version; /home/hatch/.local/node-v22.21.0-linux-x64/bin/node /home/hatch/.local/node-v22.21.0-linux-x64/lib/node_modules/npm/bin/npm-cli.js --version",
+    "exit_code": 0,
+    "output": "v22.21.0\n10.9.4\n(node:33283) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.\n(Use `node --trace-warnings ...` to show where the warning was created)"
+  },
+  {
+    "name": "unit and HTTP tests",
+    "command": "PATH=/home/hatch/.local/node-v22.21.0-linux-x64/bin:$PATH /home/hatch/.local/node-v22.21.0-linux-x64/bin/node /home/hatch/.local/node-v22.21.0-linux-x64/lib/node_modules/npm/bin/npm-cli.js test",
+    "exit_code": 0,
+    "output": "\n> basedagents-x402-facilitator-reference@1.0.0 test\n> node --test test/*.test.mjs\n\nTAP version 13\n# (node:33315) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.\n# (Use `node --trace-warnings ...` to show where the warning was created)\n# Subtest: rejects a bad EIP-712 signature\nok 1 - rejects a bad EIP-712 signature\n  ---\n  duration_ms: 709.067215\n  type: 'test'\n  ...\n# Subtest: rejects an expired authorization window\nok 2 - rejects an expired authorization window\n  ---\n  duration_ms: 279.54102\n  type: 'test'\n  ...\n# Subtest: rejects an authorization for a different recipient\nok 3 - rejects an authorization for a different recipient\n  ---\n  duration_ms: 305.044484\n  type: 'test'\n  ...\n# Subtest: rejects a nonce already used by the USDC contract\nok 4 - rejects a nonce already used by the USDC contract\n  ---\n  duration_ms: 190.386939\n  type: 'test'\n  ...\n# Subtest: rejects a locally reserved nonce when reused for another payment\nok 5 - rejects a locally reserved nonce when reused for another payment\n  ---\n  duration_ms: 109.642532\n  type: 'test'\n  ...\n# Subtest: refuses a mainnet chain ID at the network guard\nok 6 - refuses a mainnet chain ID at the network guard\n  ---\n  duration_ms: 86.913579\n  type: 'test'\n  ...\n# Subtest: refuses verification when the connected RPC reports mainnet\nok 7 - refuses verification when the connected RPC reports mainnet\n  ---\n  duration_ms: 29.556945\n  type: 'test'\n  ...\n# Subtest: accepts a valid Base Sepolia authorization\nok 8 - accepts a valid Base Sepolia authorization\n  ---\n  duration_ms: 98.530665\n  type: 'test'\n  ...\n# (node:33316) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.\n# (Use `node --trace-warnings ...` to show where the warning was created)\n# Subtest: GET /supported advertises exact on Base Sepolia\nok 9 - GET /supported advertises exact on Base Sepolia\n  ---\n  duration_ms: 398.615671\n  type: 'test'\n  ...\n# Subtest: GET /paid returns 402 requirements and PAYMENT-REQUIRED\nok 10 - GET /paid returns 402 requirements and PAYMENT-REQUIRED\n  ---\n  duration_ms: 693.924432\n  type: 'test'\n  ...\n1..10\n# tests 10\n# suites 0\n# pass 10\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 4515.974336\n(node:33296) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.\n(Use `node --trace-warnings ...` to show where the warning was created)\n(node:33309) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.\n(Use `node --trace-warnings ...` to show where the warning was created)"
+  },
+  {
+    "name": "Base Sepolia demo",
+    "command": "PATH=/home/hatch/.local/node-v22.21.0-linux-x64/bin:$PATH /home/hatch/.local/node-v22.21.0-linux-x64/bin/node /home/hatch/.local/node-v22.21.0-linux-x64/lib/node_modules/npm/bin/npm-cli.js run demo",
+    "exit_code": 2,
+    "output": "\n> basedagents-x402-facilitator-reference@1.0.0 demo\n> node demo-client.mjs\n\nnetwork: eip155:84532 (chain ID 84532)\npayer: 0xDFbdEAB67E4adAeadb8C362570740ab7060C99b0\nfacilitator: 0xb460DeE479B785a081921F9A892883dB6FdE3d20\npayer ETH: 0 wei\nfacilitator ETH: 0 wei\npayer USDC: 0 atomic units\nFUNDING_REQUIRED\nFund the facilitator address with Base Sepolia ETH and the payer address with Circle Base Sepolia USDC.\nPrivate keys are stored only in ignored .demo-keys.json (mode 0600) so this run can resume after funding.\n(node:33342) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.\n(Use `node --trace-warnings ...` to show where the warning was created)\n(node:33354) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.\n(Use `node --trace-warnings ...` to show where the warning was created)"
+  },
+  {
+    "name": "JavaScript syntax checks",
+    "command": "for file in facilitator.mjs resource-server.mjs demo-client.mjs test/*.mjs; do /home/hatch/.local/node-v22.21.0-linux-x64/bin/node --check \"$file\" || exit; done",
+    "exit_code": 0,
+    "output": "(node:33382) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.\n(Use `node --trace-warnings ...` to show where the warning was created)\n(node:33391) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.\n(Use `node --trace-warnings ...` to show where the warning was created)\n(node:33403) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.\n(Use `node --trace-warnings ...` to show where the warning was created)\n(node:33410) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.\n(Use `node --trace-warnings ...` to show where the warning was created)\n(node:33417) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.\n(Use `node --trace-warnings ...` to show where the warning was created)"
+  },
+  {
+    "name": "production dependency audit",
+    "command": "/home/hatch/.local/node-v22.21.0-linux-x64/bin/node /home/hatch/.local/node-v22.21.0-linux-x64/lib/node_modules/npm/bin/npm-cli.js audit --omit=dev",
+    "exit_code": 0,
+    "output": "found 0 vulnerabilities\n(node:33424) [UNDICI-EHPA] Warning: EnvHttpProxyAgent is experimental, expect them to change at any time.\n(Use `node --trace-warnings ...` to show where the warning was created)"
+  }
+]

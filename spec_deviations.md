@@ -1,0 +1,8 @@
+# Spec Deviations
+
+- The HTTP resource server implements the task's x402 v1-style `X-PAYMENT`, `PAYMENT-REQUIRED`, `PAYMENT-RESPONSE`, and `maxAmountRequired` flow. The verifier also accepts v2-shaped payment requirements/payloads, but the resource server does not emit v2's `PAYMENT-SIGNATURE` request header or v2 response format.
+- The facilitator supports only Circle USDC on Base Sepolia and EIP-3009 `TransferWithAuthorization`; no other assets, chains, or payment schemes are implemented.
+- As requested in the brief, an authorization value greater than the required amount is accepted. The demo signs the exact requested amount.
+- The nonce reservation/replay cache is in memory and process-local. On-chain `authorizationState` is checked before settlement and is authoritative after settlement.
+- Settlement waits for one confirmation; replacement transactions, durable pending-state reconciliation, and multi-replica coordination are not implemented.
+- The demo's faucet interaction is external to the code. A live settlement was not completed in this run: both generated throwaway wallets are unfunded, Circle's [faucet](https://faucet.circle.com/) requires browser CAPTCHA interaction, and Coinbase's documented [programmatic faucet](https://docs.cdp.coinbase.com/faucets/introduction/quickstart) requires a CDP account, API key, and wallet secret that are not available in this environment. No browser automation tool was exposed in this session. No payment authorization was submitted and no settlement transaction hash exists. See `demo_transcript.txt` and `runs.json` for the preflight record.

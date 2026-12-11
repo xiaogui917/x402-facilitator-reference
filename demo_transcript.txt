@@ -1,0 +1,10 @@
+Base Sepolia live demo funding preflight
+Status: blocked before the signed-payment flow; no payment or settlement transaction was sent.
+Network: eip155:84532 (chain ID 84532)
+Payer: 0xDFbdEAB67E4adAeadb8C362570740ab7060C99b0
+Facilitator: 0xb460DeE479B785a081921F9A892883dB6FdE3d20
+Payer ETH (not required; signing is off-chain): 0 wei
+Facilitator ETH: 0 wei
+Payer USDC: 0 atomic units
+Required: Base Sepolia ETH for the facilitator to submit settlement and at least 1,000 atomic units of Base Sepolia USDC for the payer.
+Transaction hashes: none; no on-chain transaction was attempted.
